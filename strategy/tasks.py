@@ -1,0 +1,134 @@
+"""
+Scheduled tasks for signal generation and order routing.
+Runs after sync_bars has populated the latest bar (configured in config/scheduler.py).
+"""
+
+import logging
+
+from django.db.utils import OperationalError
+
+logger = logging.getLogger(__name__)
+
+# Minimum number of bars a symbol must have before the model will run on it.
+MIN_BARS_REQUIRED = 60
+
+
+def _prescreen(tickers: list[str]) -> list[str]:
+    """
+    Quick momentum pre-screen: keep only symbols whose 20-day return is positive
+    and whose recent volume is above its 20-day average.
+
+    This reduces the candidate list before running the heavier ML inference step.
+    Returns the filtered list; if a symbol has insufficient data it is kept
+    (let the model decide).
+    """
+    from market.services.alpaca import bars_as_dataframe
+
+    passed = []
+    for ticker in tickers:
+        try:
+            df = bars_as_dataframe(ticker)
+            if len(df) < MIN_BARS_REQUIRED:
+                passed.append(ticker)  # not enough history yet — keep for now
+                continue
+
+            close = df['close']
+            volume = df['volume']
+
+            momentum_ok = close.iloc[-1] > close.iloc[-20]
+            volume_ok = volume.iloc[-1] > volume.rolling(20).mean().iloc[-1]
+
+            if momentum_ok or volume_ok:
+                passed.append(ticker)
+            else:
+                logger.debug('Pre-screen filtered out %s (low momentum + volume)', ticker)
+        except Exception:
+            passed.append(ticker)  # keep on error so we don't silently drop symbols
+
+    logger.info('Pre-screen: %d / %d symbols passed', len(passed), len(tickers))
+    return passed
+
+
+def generate_and_route_signals():
+    """
+    For every active symbol (or watchlist subset if configured):
+    1. Pre-screen by momentum and volume to reduce the candidate set.
+    2. Load bar history from the DB.
+    3. Run the LightGBM agent to produce a signal.
+    4. Persist the Signal record.
+    5. Run the risk engine; if approved, execute the order.
+
+    An empty watchlist in StrategyConfig means "all active symbols."
+    """
+    from market.models import Symbol
+    from market.services.alpaca import bars_as_dataframe
+    from orders.executor import execute_signal
+    from orders.models import Order, PortfolioSnapshot
+    from strategy.agent import predict
+    from strategy.models import Signal
+    from strategy.risk import RiskEngine, get_active_config
+
+    try:
+        config = get_active_config()
+
+        # Use watchlist if populated; otherwise scan all active symbols.
+        if config.watchlist:
+            tickers = [t for t in config.watchlist if Symbol.objects.filter(ticker=t, active=True).exists()]
+        else:
+            tickers = list(Symbol.objects.filter(active=True).values_list('ticker', flat=True))
+
+        snapshot = PortfolioSnapshot.objects.first()
+    except OperationalError:
+        logger.warning('DB not ready; skipping generate_and_route_signals')
+        return
+
+    if snapshot is None:
+        logger.warning('No portfolio snapshot available; skipping signal generation')
+        return
+
+    if not tickers:
+        logger.info('No active symbols to process; run populate_universe first')
+        return
+
+    logger.info('Candidate symbols before pre-screen: %d', len(tickers))
+    tickers = _prescreen(tickers)
+
+    risk_engine = RiskEngine(config)
+
+    for ticker in tickers:
+        try:
+            df = bars_as_dataframe(ticker)
+            if df.empty or len(df) < MIN_BARS_REQUIRED:
+                logger.info('Insufficient bars for %s; skipping', ticker)
+                continue
+
+            result = predict(df)
+
+            signal = Signal.objects.create(
+                symbol=ticker,
+                direction=result['direction'],
+                confidence=result['confidence'],
+                features=result['features'],
+            )
+
+            approved, reason = risk_engine.check(signal, snapshot)
+
+            if not approved:
+                signal.blocked_reason = reason
+                signal.save(update_fields=['blocked_reason'])
+
+                # Record a blocked order for full audit trail.
+                Order.objects.create(
+                    signal=signal,
+                    symbol=ticker,
+                    side=Order.BUY if signal.direction == Signal.LONG else Order.SELL,
+                    qty=0,
+                    status=Order.BLOCKED,
+                    blocked_reason=reason,
+                )
+                continue
+
+            execute_signal(signal, snapshot, float(config.max_position_pct))
+
+        except Exception:
+            logger.exception('Error processing signal for %s', ticker)

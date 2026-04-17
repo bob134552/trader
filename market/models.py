@@ -1,3 +1,38 @@
 from django.db import models
 
-# Create your models here.
+
+class Symbol(models.Model):
+    ticker = models.CharField(max_length=10, unique=True)
+    name = models.CharField(max_length=100, blank=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.ticker
+
+
+class Bar(models.Model):
+    TIMEFRAME_1D = '1D'
+    TIMEFRAME_1H = '1H'
+    TIMEFRAME_CHOICES = [
+        (TIMEFRAME_1D, 'Daily'),
+        (TIMEFRAME_1H, 'Hourly'),
+    ]
+
+    symbol = models.ForeignKey(Symbol, on_delete=models.CASCADE, related_name='bars')
+    timestamp = models.DateTimeField()
+    open = models.FloatField()
+    high = models.FloatField()
+    low = models.FloatField()
+    close = models.FloatField()
+    volume = models.BigIntegerField()
+    timeframe = models.CharField(max_length=4, choices=TIMEFRAME_CHOICES, default=TIMEFRAME_1D)
+
+    class Meta:
+        unique_together = [['symbol', 'timestamp', 'timeframe']]
+        indexes = [
+            models.Index(fields=['symbol', 'timeframe', 'timestamp']),
+        ]
+
+    def __str__(self):
+        return f'{self.symbol.ticker} {self.timestamp:%Y-%m-%d} ({self.timeframe})'

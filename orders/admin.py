@@ -1,3 +1,23 @@
 from django.contrib import admin
 
-# Register your models here.
+from .models import Order, PortfolioSnapshot, Position
+
+
+@admin.register(Order)
+class OrderAdmin(admin.ModelAdmin):
+    list_display = ('symbol', 'side', 'qty', 'status', 'filled_price', 'blocked_reason', 'created_at')
+    list_filter = ('status', 'side', 'symbol')
+    search_fields = ('symbol', 'broker_order_id')
+    ordering = ('-created_at',)
+
+
+@admin.register(Position)
+class PositionAdmin(admin.ModelAdmin):
+    list_display = ('symbol', 'qty', 'avg_entry_price', 'current_price', 'unrealized_pnl', 'updated_at')
+    ordering = ('symbol',)
+
+
+@admin.register(PortfolioSnapshot)
+class PortfolioSnapshotAdmin(admin.ModelAdmin):
+    list_display = ('created_at', 'equity', 'cash', 'buying_power', 'daily_pnl')
+    ordering = ('-created_at',)
