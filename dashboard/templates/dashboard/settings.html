@@ -1,0 +1,106 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}Settings{% endblock %}
+
+{% block content %}
+<h1 class="text-xl font-semibold mb-6">Risk &amp; Strategy Settings</h1>
+
+<form method="post" class="max-w-2xl space-y-6">
+  {% csrf_token %}
+
+  <!-- Kill switch banner -->
+  {% if not config.enabled %}
+  <div class="rounded-lg border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-400">
+    Strategy is currently <strong>disabled</strong>. No signals will be generated or acted on.
+  </div>
+  {% endif %}
+
+  <!-- Auto-trade warning -->
+  {% if config.auto_trade %}
+  <div class="rounded-lg border border-yellow-800 bg-yellow-950/50 px-4 py-3 text-sm text-yellow-400">
+    Auto-trade is <strong>on</strong>. Approved signals will place real orders on your broker account.
+  </div>
+  {% endif %}
+
+  <!-- Toggles -->
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
+    <h2 class="text-sm font-medium text-zinc-300 mb-2">Controls</h2>
+    <div class="flex items-center justify-between">
+      <div>
+        <label class="text-sm text-white">{{ form.enabled.label }}</label>
+        <p class="text-xs text-zinc-500 mt-0.5">Kill switch — uncheck to halt all trading immediately.</p>
+      </div>
+      {{ form.enabled }}
+    </div>
+    <div class="border-t border-zinc-800 pt-4 flex items-center justify-between">
+      <div>
+        <label class="text-sm text-white">{{ form.auto_trade.label }}</label>
+        <p class="text-xs text-zinc-500 mt-0.5">When off, signals are logged but no orders are placed.</p>
+      </div>
+      {{ form.auto_trade }}
+    </div>
+  </div>
+
+  <!-- Watchlist -->
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5">
+    <h2 class="text-sm font-medium text-zinc-300 mb-3">Universe</h2>
+    <label class="block text-xs text-zinc-400 mb-1">{{ form.watchlist_text.label }}</label>
+    {{ form.watchlist_text }}
+    <p class="text-xs text-zinc-600 mt-1">{{ form.watchlist_text.help_text }}</p>
+  </div>
+
+  <!-- Risk limits -->
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5">
+    <h2 class="text-sm font-medium text-zinc-300 mb-4">Risk Limits</h2>
+    <div class="grid grid-cols-2 gap-4">
+      {% for field_name in "max_position_pct daily_loss_cap_pct stop_loss_pct min_confidence" %}
+      {% with field=form|getitem:field_name %}
+      {% endwith %}
+      {% endfor %}
+
+      <!-- Manually render the four numeric fields -->
+      <div>
+        <label class="block text-xs text-zinc-400 mb-1">{{ form.max_position_pct.label }}</label>
+        {{ form.max_position_pct }}
+        <p class="text-xs text-zinc-600 mt-1">Max % of portfolio per position</p>
+      </div>
+      <div>
+        <label class="block text-xs text-zinc-400 mb-1">{{ form.daily_loss_cap_pct.label }}</label>
+        {{ form.daily_loss_cap_pct }}
+        <p class="text-xs text-zinc-600 mt-1">Halt trading when daily loss reaches this %</p>
+      </div>
+      <div>
+        <label class="block text-xs text-zinc-400 mb-1">{{ form.stop_loss_pct.label }}</label>
+        {{ form.stop_loss_pct }}
+        <p class="text-xs text-zinc-600 mt-1">Per-trade stop loss %</p>
+      </div>
+      <div>
+        <label class="block text-xs text-zinc-400 mb-1">{{ form.min_confidence.label }}</label>
+        {{ form.min_confidence }}
+        <p class="text-xs text-zinc-600 mt-1">Minimum model confidence to act on a signal</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Form errors -->
+  {% if form.errors %}
+  <div class="rounded-lg border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-400">
+    <p class="font-medium mb-1">Please correct the following errors:</p>
+    {% for field in form %}{% for error in field.errors %}
+    <p>{{ field.label }}: {{ error }}</p>
+    {% endfor %}{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="flex gap-3">
+    <button type="submit"
+            class="rounded bg-indigo-600 hover:bg-indigo-500 px-5 py-2 text-sm font-medium text-white transition-colors">
+      Save Settings
+    </button>
+    <a href="{% url 'dashboard:home' %}"
+       class="rounded border border-zinc-700 hover:border-zinc-500 px-5 py-2 text-sm text-zinc-400 hover:text-white transition-colors">
+      Cancel
+    </a>
+  </div>
+</form>
+{% endblock %}

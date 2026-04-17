@@ -1,0 +1,81 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}Orders{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-xl font-semibold">Order History</h1>
+  <div class="flex gap-2">
+    {% for value, label in status_choices %}
+    <a href="?status={{ value }}"
+       class="text-xs rounded px-3 py-1 border transition-colors
+         {% if status_filter == value %}bg-indigo-600 border-indigo-500 text-white
+         {% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">
+      {{ label }}
+    </a>
+    {% endfor %}
+    <a href="?"
+       class="text-xs rounded px-3 py-1 border transition-colors
+         {% if not status_filter %}bg-indigo-600 border-indigo-500 text-white
+         {% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">
+      All
+    </a>
+  </div>
+</div>
+
+{% if orders %}
+<div class="overflow-x-auto rounded-lg border border-zinc-800">
+  <table class="w-full text-sm">
+    <thead class="bg-zinc-900 text-zinc-400 text-xs uppercase tracking-wide">
+      <tr>
+        <th class="px-4 py-3 text-left">Time</th>
+        <th class="px-4 py-3 text-left">Symbol</th>
+        <th class="px-4 py-3 text-left">Side</th>
+        <th class="px-4 py-3 text-right">Qty</th>
+        <th class="px-4 py-3 text-right">Filled Price</th>
+        <th class="px-4 py-3 text-left">Status</th>
+        <th class="px-4 py-3 text-left">Signal Confidence</th>
+        <th class="px-4 py-3 text-left">Blocked Reason</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-zinc-800">
+      {% for order in orders %}
+      <tr class="bg-zinc-950 hover:bg-zinc-900 transition-colors">
+        <td class="px-4 py-3 text-zinc-400 whitespace-nowrap">{{ order.created_at|date:"M d H:i" }}</td>
+        <td class="px-4 py-3 font-medium text-white">{{ order.symbol }}</td>
+        <td class="px-4 py-3">
+          <span class="rounded px-2 py-0.5 text-xs font-medium
+            {% if order.side == 'buy' %}bg-green-900/50 text-green-400{% else %}bg-red-900/50 text-red-400{% endif %}">
+            {{ order.side|upper }}
+          </span>
+        </td>
+        <td class="px-4 py-3 text-right text-zinc-300">{{ order.qty }}</td>
+        <td class="px-4 py-3 text-right text-zinc-300">
+          {% if order.filled_price %}${{ order.filled_price|floatformat:2 }}{% else %}—{% endif %}
+        </td>
+        <td class="px-4 py-3">
+          <span class="rounded px-2 py-0.5 text-xs font-medium
+            {% if order.status == 'filled' %}bg-green-900/50 text-green-400
+            {% elif order.status == 'blocked' or order.status == 'rejected' %}bg-red-900/50 text-red-400
+            {% elif order.status == 'pending' %}bg-yellow-900/50 text-yellow-400
+            {% else %}bg-zinc-800 text-zinc-400{% endif %}">
+            {{ order.get_status_display }}
+          </span>
+        </td>
+        <td class="px-4 py-3 text-zinc-400 text-xs">
+          {% if order.signal %}{{ order.signal.confidence|floatformat:1 }}%{% else %}—{% endif %}
+        </td>
+        <td class="px-4 py-3 text-zinc-500 text-xs max-w-xs truncate">
+          {{ order.blocked_reason|default:"—" }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="rounded-lg border border-zinc-800 bg-zinc-900 px-6 py-12 text-center text-zinc-500 text-sm">
+  No orders yet.
+</div>
+{% endif %}
+{% endblock %}

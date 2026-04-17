@@ -1,0 +1,22 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}Positions{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-xl font-semibold">Open Positions</h1>
+  <button class="text-xs text-zinc-400 hover:text-white border border-zinc-700 rounded px-3 py-1"
+          hx-get="{% url 'dashboard:htmx_positions_table' %}"
+          hx-target="#positions-wrap"
+          hx-swap="innerHTML">
+    Refresh
+  </button>
+</div>
+
+<div id="positions-wrap"
+     hx-get="{% url 'dashboard:htmx_positions_table' %}"
+     hx-trigger="positionsClosed from:body"
+     hx-swap="innerHTML">
+  {% include "dashboard/partials/positions_table.html" %}
+</div>
+{% endblock %}

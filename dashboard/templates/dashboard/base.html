@@ -1,0 +1,73 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en" class="h-full bg-zinc-950">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Trader{% endblock %} — Trader</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            zinc: {
+              950: '#09090b',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+  {% block extra_head %}{% endblock %}
+</head>
+<body class="h-full text-zinc-100 font-sans antialiased">
+
+  <div class="min-h-full flex flex-col">
+    <!-- Nav -->
+    <nav class="bg-zinc-900 border-b border-zinc-800 px-4 py-3 flex items-center gap-6 sticky top-0 z-10">
+      <span class="font-semibold text-white tracking-wide">Trader</span>
+      <a href="{% url 'dashboard:home' %}"
+         class="text-sm {% if request.resolver_match.url_name == 'home' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
+        Home
+      </a>
+      <a href="{% url 'dashboard:positions' %}"
+         class="text-sm {% if request.resolver_match.url_name == 'positions' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
+        Positions
+      </a>
+      <a href="{% url 'dashboard:orders' %}"
+         class="text-sm {% if request.resolver_match.url_name == 'orders' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
+        Orders
+      </a>
+      <a href="{% url 'dashboard:signals' %}"
+         class="text-sm {% if request.resolver_match.url_name == 'signals' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
+        Signals
+      </a>
+      <a href="{% url 'dashboard:settings' %}"
+         class="ml-auto text-sm {% if request.resolver_match.url_name == 'settings' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
+        Settings
+      </a>
+      <a href="{% url 'admin:index' %}" class="text-sm text-zinc-400 hover:text-white">Admin</a>
+    </nav>
+
+    <!-- Messages -->
+    {% if messages %}
+    <div class="px-6 pt-4 space-y-2">
+      {% for message in messages %}
+      <div class="rounded px-4 py-2 text-sm
+        {% if message.tags == 'error' %}bg-red-900/50 text-red-300 border border-red-800
+        {% else %}bg-green-900/50 text-green-300 border border-green-800{% endif %}">
+        {{ message }}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- Page content -->
+    <main class="flex-1 px-6 py-6 max-w-screen-xl mx-auto w-full">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+</body>
+</html>

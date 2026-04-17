@@ -1,0 +1,31 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}Home{% endblock %}
+
+{% block extra_head %}
+<script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+{% endblock %}
+
+{% block content %}
+<h1 class="text-xl font-semibold mb-6">Portfolio Overview</h1>
+
+<!-- Stats cards — auto-refresh every 60 s via HTMX -->
+<div id="portfolio-stats"
+     hx-get="{% url 'dashboard:htmx_portfolio_stats' %}"
+     hx-trigger="load, every 60s"
+     hx-swap="outerHTML">
+  {% include "dashboard/partials/portfolio_stats.html" %}
+</div>
+
+<!-- Equity chart — reloads when stats refresh -->
+<div class="mt-8 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+  <h2 class="text-sm font-medium text-zinc-400 mb-4">Equity Curve</h2>
+  <div id="equity-chart-wrap"
+       hx-get="{% url 'dashboard:htmx_equity_chart' %}"
+       hx-trigger="load"
+       hx-swap="innerHTML">
+    <div class="h-64 flex items-center justify-center text-zinc-600 text-sm">Loading chart...</div>
+  </div>
+</div>
+
+{% endblock %}

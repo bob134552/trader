@@ -1,0 +1,34 @@
+{% if snapshot %}
+<div class="grid grid-cols-2 gap-4 sm:grid-cols-4" id="portfolio-stats">
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+    <p class="text-xs text-zinc-500 mb-1">Equity</p>
+    <p class="text-2xl font-semibold text-white">${{ snapshot.equity|floatformat:2 }}</p>
+  </div>
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+    <p class="text-xs text-zinc-500 mb-1">Cash</p>
+    <p class="text-2xl font-semibold text-white">${{ snapshot.cash|floatformat:2 }}</p>
+  </div>
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+    <p class="text-xs text-zinc-500 mb-1">Buying Power</p>
+    <p class="text-2xl font-semibold text-white">${{ snapshot.buying_power|floatformat:2 }}</p>
+  </div>
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+    <p class="text-xs text-zinc-500 mb-1">Daily P&amp;L</p>
+    <p class="text-2xl font-semibold {% if snapshot.daily_pnl >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
+      {% if snapshot.daily_pnl >= 0 %}+{% endif %}${{ snapshot.daily_pnl|floatformat:2 }}
+    </p>
+  </div>
+</div>
+{% else %}
+<div class="grid grid-cols-2 gap-4 sm:grid-cols-4" id="portfolio-stats">
+  {% for _ in "1234" %}
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+    <p class="text-xs text-zinc-500 mb-1">—</p>
+    <p class="text-2xl font-semibold text-zinc-700">—</p>
+  </div>
+  {% endfor %}
+  <p class="col-span-4 text-xs text-zinc-600 mt-1">
+    No portfolio data yet. Run the scheduler or sync positions manually.
+  </p>
+</div>
+{% endif %}

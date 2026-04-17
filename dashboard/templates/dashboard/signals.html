@@ -1,0 +1,88 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}Signals{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-xl font-semibold">Signal Log</h1>
+  <div class="flex gap-2">
+    {% for value, label in signal_directions %}
+    <a href="?direction={{ value }}"
+       class="text-xs rounded px-3 py-1 border transition-colors
+         {% if direction_filter == value %}bg-indigo-600 border-indigo-500 text-white
+         {% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">
+      {{ label }}
+    </a>
+    {% endfor %}
+    <a href="?"
+       class="text-xs rounded px-3 py-1 border transition-colors
+         {% if not direction_filter %}bg-indigo-600 border-indigo-500 text-white
+         {% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">
+      All
+    </a>
+  </div>
+</div>
+
+{% if signals %}
+<div class="overflow-x-auto rounded-lg border border-zinc-800">
+  <table class="w-full text-sm">
+    <thead class="bg-zinc-900 text-zinc-400 text-xs uppercase tracking-wide">
+      <tr>
+        <th class="px-4 py-3 text-left">Time</th>
+        <th class="px-4 py-3 text-left">Symbol</th>
+        <th class="px-4 py-3 text-left">Direction</th>
+        <th class="px-4 py-3 text-right">Confidence</th>
+        <th class="px-4 py-3 text-center">Acted On</th>
+        <th class="px-4 py-3 text-left">Blocked Reason</th>
+        <th class="px-4 py-3 text-left">Top Features</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-zinc-800">
+      {% for signal in signals %}
+      <tr class="bg-zinc-950 hover:bg-zinc-900 transition-colors">
+        <td class="px-4 py-3 text-zinc-400 whitespace-nowrap">{{ signal.created_at|date:"M d H:i" }}</td>
+        <td class="px-4 py-3 font-medium text-white">{{ signal.symbol }}</td>
+        <td class="px-4 py-3">
+          <span class="rounded px-2 py-0.5 text-xs font-medium
+            {% if signal.direction == 'LONG' %}bg-green-900/50 text-green-400
+            {% elif signal.direction == 'SHORT' %}bg-red-900/50 text-red-400
+            {% else %}bg-zinc-800 text-zinc-400{% endif %}">
+            {{ signal.direction }}
+          </span>
+        </td>
+        <td class="px-4 py-3 text-right">
+          <span class="text-sm font-medium
+            {% if signal.confidence >= 70 %}text-green-400
+            {% elif signal.confidence >= 55 %}text-yellow-400
+            {% else %}text-zinc-400{% endif %}">
+            {{ signal.confidence|floatformat:1 }}%
+          </span>
+        </td>
+        <td class="px-4 py-3 text-center">
+          {% if signal.acted_on %}
+          <span class="text-green-400 text-xs">Yes</span>
+          {% else %}
+          <span class="text-zinc-600 text-xs">No</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-3 text-zinc-500 text-xs max-w-xs truncate">
+          {{ signal.blocked_reason|default:"—" }}
+        </td>
+        <td class="px-4 py-3 text-zinc-500 text-xs max-w-xs truncate">
+          {% if signal.features %}
+            RSI: {{ signal.features.RSI_14|floatformat:1 }}
+            &nbsp;|&nbsp;MACD: {{ signal.features.MACD_12_26_9|floatformat:3 }}
+            &nbsp;|&nbsp;BBP: {{ signal.features.BBP_20_2.0|floatformat:2 }}
+          {% else %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="rounded-lg border border-zinc-800 bg-zinc-900 px-6 py-12 text-center text-zinc-500 text-sm">
+  No signals yet. Run <code class="bg-zinc-800 px-1 rounded">python manage.py train_model</code> then start the server.
+</div>
+{% endif %}
+{% endblock %}

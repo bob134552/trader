@@ -1,0 +1,29 @@
+{% if chart_data_json and chart_data_json != "[]" %}
+<div id="tv-chart" style="height:280px;"></div>
+<script>
+(function() {
+  const container = document.getElementById('tv-chart');
+  const chart = LightweightCharts.createChart(container, {
+    layout: { background: { color: '#18181b' }, textColor: '#a1a1aa' },
+    grid: { vertLines: { color: '#27272a' }, horzLines: { color: '#27272a' } },
+    width: container.clientWidth,
+    height: 280,
+    timeScale: { borderColor: '#3f3f46' },
+    rightPriceScale: { borderColor: '#3f3f46' },
+  });
+  const series = chart.addAreaSeries({
+    lineColor: '#6366f1',
+    topColor: 'rgba(99,102,241,0.3)',
+    bottomColor: 'rgba(99,102,241,0)',
+    lineWidth: 2,
+  });
+  series.setData({{ chart_data_json|safe }});
+  chart.timeScale().fitContent();
+  window.addEventListener('resize', () => chart.applyOptions({ width: container.clientWidth }));
+})();
+</script>
+{% else %}
+<div class="h-64 flex items-center justify-center text-zinc-600 text-sm">
+  No equity history yet. Portfolio snapshots are recorded every 5 minutes during market hours.
+</div>
+{% endif %}

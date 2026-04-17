@@ -1,0 +1,51 @@
+{% if positions %}
+<div class="overflow-x-auto rounded-lg border border-zinc-800">
+  <table class="w-full text-sm">
+    <thead class="bg-zinc-900 text-zinc-400 text-xs uppercase tracking-wide">
+      <tr>
+        <th class="px-4 py-3 text-left">Symbol</th>
+        <th class="px-4 py-3 text-right">Qty</th>
+        <th class="px-4 py-3 text-right">Avg Entry</th>
+        <th class="px-4 py-3 text-right">Current Price</th>
+        <th class="px-4 py-3 text-right">Unrealized P&amp;L</th>
+        <th class="px-4 py-3 text-right">P&amp;L %</th>
+        <th class="px-4 py-3 text-center">Action</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-zinc-800">
+      {% for pos in positions %}
+      {% with pnl_pct=pos.unrealized_pnl|floatformat:2 %}
+      <tr class="bg-zinc-950 hover:bg-zinc-900 transition-colors">
+        <td class="px-4 py-3 font-medium text-white">{{ pos.symbol }}</td>
+        <td class="px-4 py-3 text-right text-zinc-300">{{ pos.qty }}</td>
+        <td class="px-4 py-3 text-right text-zinc-300">${{ pos.avg_entry_price|floatformat:2 }}</td>
+        <td class="px-4 py-3 text-right text-zinc-300">${{ pos.current_price|floatformat:2 }}</td>
+        <td class="px-4 py-3 text-right font-medium
+            {% if pos.unrealized_pnl >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
+          {% if pos.unrealized_pnl >= 0 %}+{% endif %}${{ pos.unrealized_pnl|floatformat:2 }}
+        </td>
+        <td class="px-4 py-3 text-right
+            {% if pos.unrealized_pnl >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
+          {% if pos.avg_entry_price %}
+            {% widthratio pos.unrealized_pnl pos.avg_entry_price 100 %}%
+          {% else %}—{% endif %}
+        </td>
+        <td class="px-4 py-3 text-center">
+          <button class="text-xs text-red-400 hover:text-red-300 border border-red-900 hover:border-red-700 rounded px-3 py-1 transition-colors"
+                  hx-post="{% url 'dashboard:close_position' pos.symbol %}"
+                  hx-confirm="Close {{ pos.symbol }} position?"
+                  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+            Close
+          </button>
+        </td>
+      </tr>
+      {% endwith %}
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="rounded-lg border border-zinc-800 bg-zinc-900 px-6 py-12 text-center text-zinc-500 text-sm">
+  No open positions.
+</div>
+{% endif %}

@@ -1,0 +1,18 @@
+from django.urls import path
+
+from . import views
+
+app_name = 'dashboard'
+
+urlpatterns = [
+    path('', views.home, name='home'),
+    path('positions/', views.positions, name='positions'),
+    path('orders/', views.orders, name='orders'),
+    path('signals/', views.signals, name='signals'),
+    path('settings/', views.settings_view, name='settings'),
+    # HTMX partials
+    path('htmx/portfolio-stats/', views.htmx_portfolio_stats, name='htmx_portfolio_stats'),
+    path('htmx/equity-chart/', views.htmx_equity_chart, name='htmx_equity_chart'),
+    path('htmx/positions-table/', views.htmx_positions_table, name='htmx_positions_table'),
+    path('positions/<str:symbol>/close/', views.close_position, name='close_position'),
+]
