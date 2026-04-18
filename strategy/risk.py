@@ -7,7 +7,6 @@ never need to handle exceptions directly.
 """
 
 import logging
-from decimal import Decimal
 
 from orders.models import PortfolioSnapshot, Position
 from strategy.models import Signal, StrategyConfig

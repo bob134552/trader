@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone
 
 import pandas as pd
 from alpaca.data import StockHistoricalDataClient
-from alpaca.data.requests import StockBarsRequest, StockLatestBarRequest
+from alpaca.data.requests import StockBarsRequest, StockLatestBarRequest, StockSnapshotRequest
 from alpaca.data.timeframe import TimeFrame
 
 from market.models import Bar, Symbol
@@ -114,3 +114,41 @@ def bars_as_dataframe(ticker: str, timeframe: str = Bar.TIMEFRAME_1D) -> pd.Data
     df = pd.DataFrame.from_records(qs, index='timestamp')
     df.index = pd.to_datetime(df.index, utc=True)
     return df
+
+
+def get_stock_snapshot(ticker: str) -> dict | None:
+    """
+    Return a metrics dict for *ticker* using Alpaca's snapshot endpoint.
+
+    Keys returned:
+        price, prev_close, change, change_pct, open, high, low, volume
+    Returns None on failure.
+    """
+    try:
+        client = _get_client()
+        request = StockSnapshotRequest(symbol_or_symbols=ticker)
+        snapshots = client.get_stock_snapshot(request)
+        snap = snapshots.get(ticker)
+        if snap is None:
+            return None
+
+        daily = snap.daily_bar
+        prev = snap.previous_daily_bar
+        price = float(snap.latest_trade.price) if snap.latest_trade else float(daily.close)
+        prev_close = float(prev.close) if prev else None
+        change = price - prev_close if prev_close else None
+        change_pct = (change / prev_close * 100) if prev_close else None
+
+        return {
+            'price': price,
+            'prev_close': prev_close,
+            'change': change,
+            'change_pct': change_pct,
+            'open': float(daily.open),
+            'high': float(daily.high),
+            'low': float(daily.low),
+            'volume': int(daily.volume),
+        }
+    except Exception:
+        logger.exception('Failed to fetch snapshot for %s', ticker)
+        return None

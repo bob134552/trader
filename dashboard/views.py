@@ -3,11 +3,13 @@ import json
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django_htmx.http import trigger_client_event
 
+from market.models import Symbol
+from market.services.alpaca import get_stock_snapshot
 from orders.models import Order, PortfolioSnapshot, Position
-from strategy.models import Signal, StrategyConfig
+from strategy.models import Signal
 from strategy.risk import get_active_config
 
 from .forms import StrategyConfigForm
@@ -55,6 +57,18 @@ def signals(request):
     return render(request, 'dashboard/signals.html', context)
 
 
+_WATCHLIST_PRESETS = [
+    {'label': 'Mega-cap Tech',  'tickers': 'AAPL, MSFT, GOOGL, AMZN, NVDA, META, TSLA'},
+    {'label': 'Semiconductors', 'tickers': 'NVDA, AMD, INTC, QCOM, AVGO, MU, AMAT, LRCX'},
+    {'label': 'Finance',        'tickers': 'JPM, BAC, GS, MS, WFC, C, BLK, AXP'},
+    {'label': 'Healthcare',     'tickers': 'JNJ, UNH, PFE, ABBV, MRK, LLY, BMY, AMGN'},
+    {'label': 'Energy',         'tickers': 'XOM, CVX, COP, SLB, OXY, MPC, PSX, VLO'},
+    {'label': 'Consumer',       'tickers': 'WMT, COST, TGT, HD, LOW, NKE, SBUX, MCD'},
+    {'label': 'Broad ETFs',     'tickers': 'SPY, QQQ, IWM, DIA, VTI'},
+    {'label': 'Sector ETFs',    'tickers': 'XLK, XLF, XLE, XLV, XLY, XLP, XLI, XLB, XLRE, XLU'},
+]
+
+
 @login_required
 def settings_view(request):
     config = get_active_config()
@@ -66,7 +80,11 @@ def settings_view(request):
             return redirect('dashboard:settings')
     else:
         form = StrategyConfigForm(instance=config)
-    return render(request, 'dashboard/settings.html', {'form': form, 'config': config})
+    return render(request, 'dashboard/settings.html', {
+        'form': form,
+        'config': config,
+        'watchlist_presets': _WATCHLIST_PRESETS,
+    })
 
 
 # --- HTMX partials -----------------------------------------------------------
@@ -109,9 +127,6 @@ def close_position(request, symbol):
 
     import os
     from alpaca.trading import TradingClient
-    from alpaca.trading.enums import OrderSide, TimeInForce
-    from alpaca.trading.requests import MarketOrderRequest
-
     api_key = os.environ.get('ALPACA_API_KEY', '')
     secret_key = os.environ.get('ALPACA_SECRET_KEY', '')
     paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
@@ -129,3 +144,63 @@ def close_position(request, symbol):
         return response
 
     return redirect('dashboard:positions')
+
+
+# --- Market Watch ------------------------------------------------------------
+
+# Map Alpaca ticker -> TradingView exchange prefix for common US markets.
+_TV_EXCHANGE_MAP = {
+    # Most US equities resolve correctly without a prefix.
+    # Only add overrides here for ambiguous tickers (e.g. those that clash
+    # with futures or forex symbols on TradingView).
+}
+
+
+def _tv_symbol(ticker: str) -> str:
+    prefix = _TV_EXCHANGE_MAP.get(ticker.upper())
+    if prefix:
+        return f'{prefix}:{ticker.upper()}'
+    # No prefix — TradingView auto-resolves the exchange for US equities.
+    return ticker.upper()
+
+
+@login_required
+def market_watch(request):
+    """
+    Main market watch page.
+
+    Shows a TradingView chart for the selected symbol plus HTMX-polled
+    metrics cards. Defaults to the first symbol in the active watchlist,
+    or the first active Symbol in the DB.
+    """
+    from strategy.risk import get_active_config
+
+    config = get_active_config()
+    watchlist = config.watchlist or []
+
+    # Fall back to all active symbols if watchlist is empty.
+    if watchlist:
+        symbols = watchlist
+    else:
+        symbols = list(Symbol.objects.filter(active=True).values_list('ticker', flat=True).order_by('ticker'))
+
+    selected = request.GET.get('symbol', symbols[0] if symbols else '').upper()
+    if selected not in symbols and symbols:
+        selected = symbols[0]
+
+    context = {
+        'symbols': symbols,
+        'selected': selected,
+        'tv_symbol': _tv_symbol(selected) if selected else '',
+    }
+    return render(request, 'dashboard/market.html', context)
+
+
+@login_required
+def htmx_stock_snapshot(request, symbol):
+    """HTMX partial — returns refreshed metrics cards for *symbol*."""
+    snapshot = get_stock_snapshot(symbol.upper())
+    return render(request, 'dashboard/partials/stock_snapshot.html', {
+        'symbol': symbol.upper(),
+        'snap': snapshot,
+    })

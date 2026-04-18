@@ -1,6 +1,6 @@
 # Trading App
 
-A local AI-driven stock trading app. A LightGBM model generates directional signals from technical indicators. A deterministic risk engine gates every signal before any order is placed. A Django dashboard lets you monitor positions, review signal history, and tweak risk settings. All trading is paper-only by default.
+A local AI-driven stock trading app. A LightGBM model generates directional signals from technical indicators. A deterministic risk engine gates every signal before any order is placed. A Django dashboard lets you monitor positions, review signal history, tweak risk settings, and watch real-time charts. All trading is paper-only by default.
 
 ---
 
@@ -15,6 +15,7 @@ A local AI-driven stock trading app. A LightGBM model generates directional sign
 | Scheduler | APScheduler (runs inside the Django process) |
 | Database | SQLite (Django ORM) |
 | Dashboard updates | django-htmx |
+| Hot reload (dev) | django-browser-reload |
 
 ---
 
@@ -187,19 +188,35 @@ Auto-trading is **off by default**. Signals are generated and logged but no orde
 
 To enable:
 
-1. Go to `http://localhost:8000/admin` → **Strategy → Strategy configs → default**
-2. Set **Auto trade** to checked.
-3. Review and adjust the risk settings below before saving.
+1. Go to `http://localhost:8000/settings/`
+2. Check **Auto trade** and click **Save Settings**.
+3. Review and adjust the risk limits on the same page before saving.
+
+Alternatively, use Django admin at `http://localhost:8000/admin` → **Strategy → Strategy configs → default**.
+
+---
+
+## Dashboard Pages
+
+| URL | Page | Description |
+|---|---|---|
+| `/` | Home | Equity curve + live portfolio stats (cash, buying power, daily P&L). Auto-refreshes every 60 s. |
+| `/positions/` | Positions | Open positions table with unrealised P&L and a one-click Close button. |
+| `/orders/` | Orders | Full order history, filterable by status. Shows model confidence and blocked reason per row. |
+| `/signals/` | Signals | Raw signal log, filterable by direction (LONG/SHORT/HOLD). Shows RSI, MACD, BBP snapshots. |
+| `/market/` | Market Watch | Live TradingView chart (with RSI + MACD studies) for any symbol in your watchlist. Metrics cards (price, change, high, low, volume) refresh every 15 s via Alpaca's snapshot API. |
+| `/settings/` | Settings | Risk limits, watchlist, and auto-trade toggle. Includes quick-add preset groups (Tech, Finance, Energy, Healthcare, ETFs, etc.). |
+| `/admin/` | Django Admin | Full model-level access for debugging. |
 
 ---
 
 ## Risk Settings (StrategyConfig)
 
-All configurable in Django admin under **Strategy → Strategy configs**.
+All configurable at `http://localhost:8000/settings/` or in Django admin under **Strategy → Strategy configs**.
 
 | Setting | Default | Description |
 |---|---|---|
-| `watchlist` | `[]` | JSON array of tickers to restrict trading to. Empty = trade all active symbols from `populate_universe`. |
+| `watchlist` | `[]` | Comma-separated tickers to restrict trading to. Empty = trade all active symbols from `populate_universe`. Use the preset group buttons on the Settings page to quickly add common groups. |
 | `max_position_pct` | 10% | Max portfolio percentage per position |
 | `daily_loss_cap_pct` | 2% | Halt trading if daily loss exceeds this |
 | `stop_loss_pct` | 2% | Per-trade stop loss (for future implementation) |
@@ -243,7 +260,23 @@ trading/
     executor.py               ← qty calc + Alpaca order submission
     tasks.py                  ← sync_positions_and_snapshot scheduled task
   dashboard/
-    (views + templates — Phase 4)
+    views.py                  ← home, positions, orders, signals, settings, market watch
+    forms.py                  ← StrategyConfigForm with watchlist text conversion
+    urls.py
+    templates/dashboard/
+      base.html               ← dark zinc layout, nav, HTMX + Tailwind CDN
+      home.html               ← equity curve + portfolio stats
+      positions.html          ← open positions with close button
+      orders.html             ← order history, filterable by status
+      signals.html            ← signal log, filterable by direction
+      market.html             ← TradingView chart + live metrics cards
+      settings.html           ← risk settings form with preset watchlist groups
+      login.html
+      partials/
+        portfolio_stats.html  ← HTMX stat cards (equity, cash, buying power, P&L)
+        equity_chart.html     ← TradingView lightweight-charts area chart
+        positions_table.html  ← HTMX-refreshable positions table
+        stock_snapshot.html   ← HTMX metrics cards for market watch (15 s refresh)
 ```
 
 ---

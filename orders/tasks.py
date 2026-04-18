@@ -54,11 +54,12 @@ def sync_positions_and_snapshot():
                 },
             )
 
+        daily_pnl = float(account.equity or 0) - float(account.last_equity or 0)
         PortfolioSnapshot.objects.create(
             cash=float(account.cash),
             equity=float(account.equity),
             buying_power=float(account.buying_power),
-            daily_pnl=float(account.unrealized_pl or 0),
+            daily_pnl=daily_pnl,
         )
 
         logger.info(

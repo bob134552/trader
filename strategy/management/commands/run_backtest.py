@@ -98,7 +98,7 @@ def _signal_fn(ctx):
     if latest.isna().any():
         return
 
-    X = latest.values.astype(np.float32).reshape(1, -1)
+    X = latest.to_numpy(dtype=np.float32).reshape(1, -1)
     prob = float(model.predict(X)[0])
 
     if prob >= 0.55 and not ctx.long_pos():

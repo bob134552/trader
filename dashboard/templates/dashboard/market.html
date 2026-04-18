@@ -1,0 +1,151 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}Market Watch{% endblock %}
+
+{% block content %}
+<div class="flex items-start gap-6">
+
+  <!-- Symbol sidebar -->
+  <aside class="w-44 shrink-0">
+    <p class="text-xs text-zinc-500 uppercase tracking-wide mb-2">Symbols</p>
+
+    <!-- Search input -->
+    <input id="symbol-search"
+           type="text"
+           placeholder="Search..."
+           autocomplete="off"
+           class="w-full rounded border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-sm text-white placeholder-zinc-600
+                  focus:outline-none focus:ring-1 focus:ring-indigo-500 mb-2">
+
+    <!-- Scrollable list -->
+    <nav id="symbol-list" class="space-y-0.5 overflow-y-auto" style="max-height:70vh;">
+      {% for sym in symbols %}
+      <a href="?symbol={{ sym }}"
+         data-sym="{{ sym }}"
+         onclick="selectSymbol('{{ sym }}'); return false;"
+         class="symbol-item block rounded px-3 py-1.5 text-sm transition-colors
+           {% if sym == selected %}bg-indigo-600 text-white font-medium active-sym
+           {% else %}text-zinc-400 hover:bg-zinc-800 hover:text-white{% endif %}">
+        {{ sym }}
+      </a>
+      {% empty %}
+      <p class="text-xs text-zinc-600">No symbols. Add a watchlist in Settings or run populate_universe.</p>
+      {% endfor %}
+    </nav>
+
+    <p id="symbol-count" class="text-xs text-zinc-600 mt-2">{{ symbols|length }} symbols</p>
+  </aside>
+
+  <!-- Main content -->
+  {% if selected %}
+  <div class="flex-1 min-w-0 space-y-4">
+
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+      <h1 id="current-symbol-heading" class="text-xl font-semibold">{{ selected }}</h1>
+      <span class="text-xs text-zinc-600">Metrics refresh every 15 s</span>
+    </div>
+
+    <!-- HTMX metrics cards -->
+    <div id="stock-metrics"
+         hx-get="{% url 'dashboard:htmx_stock_snapshot' selected %}"
+         hx-trigger="load, every 15s"
+         hx-swap="outerHTML">
+      {% include "dashboard/partials/stock_snapshot.html" with symbol=selected snap=None %}
+    </div>
+
+    <!-- TradingView advanced chart -->
+    <div class="bg-zinc-900 rounded-lg border border-zinc-800 overflow-hidden" style="height:540px;">
+      <div id="tv-advanced-chart" style="height:100%;"></div>
+    </div>
+
+  </div>
+  {% else %}
+  <div class="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-6 py-16 text-center text-zinc-500 text-sm">
+    No symbols available. Add tickers to your watchlist in Settings or run
+    <code class="bg-zinc-800 px-1 rounded">python manage.py populate_universe</code>.
+  </div>
+  {% endif %}
+
+</div>
+
+{% if selected %}
+<script src="https://s3.tradingview.com/tv.js"></script>
+<script>
+// Snapshot URL template — swap __SYMBOL__ at runtime.
+const snapshotUrlTemplate = "{% url 'dashboard:htmx_stock_snapshot' '__SYMBOL__' %}";
+
+let tvWidget = new TradingView.widget({
+  container_id: "tv-advanced-chart",
+  autosize: true,
+  symbol: "{{ tv_symbol }}",
+  interval: "D",
+  timezone: "America/New_York",
+  theme: "dark",
+  style: "1",
+  locale: "en",
+  toolbar_bg: "#18181b",
+  backgroundColor: "#09090b",
+  gridColor: "rgba(63,63,70,0.4)",
+  enable_publishing: false,
+  hide_side_toolbar: false,
+  allow_symbol_change: false,
+  studies: ["RSI@tv-basicstudies", "MACD@tv-basicstudies"],
+  show_popup_button: false,
+});
+
+function selectSymbol(sym) {
+  // 1. Update the heading.
+  document.getElementById('current-symbol-heading').textContent = sym;
+
+  // 2. Switch the TradingView chart symbol (no reload).
+  try {
+    tvWidget.activeChart().setSymbol(sym);
+  } catch (e) {
+    // Widget not ready yet — wait for it then set the symbol.
+    tvWidget.onChartReady(function () {
+      tvWidget.activeChart().setSymbol(sym);
+    });
+  }
+
+  // 3. Swap metrics cards via HTMX.
+  const metricsEl = document.getElementById('stock-metrics');
+  const newUrl = snapshotUrlTemplate.replace('__SYMBOL__', sym);
+  metricsEl.setAttribute('hx-get', newUrl);
+  // Update auto-refresh trigger to carry the new symbol.
+  htmx.process(metricsEl);
+  htmx.trigger(metricsEl, 'load');
+
+  // 4. Highlight active symbol in the sidebar.
+  document.querySelectorAll('.symbol-item').forEach(function (el) {
+    const isActive = el.dataset.sym === sym;
+    el.classList.toggle('bg-indigo-600', isActive);
+    el.classList.toggle('text-white', isActive);
+    el.classList.toggle('font-medium', isActive);
+    el.classList.toggle('text-zinc-400', !isActive);
+  });
+
+  // 5. Update the browser URL without a page load.
+  history.replaceState(null, '', '?symbol=' + sym);
+}
+
+// Search filter.
+(function () {
+  const input = document.getElementById('symbol-search');
+  const count = document.getElementById('symbol-count');
+  const items = document.querySelectorAll('.symbol-item');
+
+  input.addEventListener('input', function () {
+    const q = this.value.trim().toUpperCase();
+    let visible = 0;
+    items.forEach(function (el) {
+      const match = !q || el.dataset.sym.includes(q);
+      el.style.display = match ? '' : 'none';
+      if (match) visible++;
+    });
+    count.textContent = visible + ' symbol' + (visible !== 1 ? 's' : '');
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

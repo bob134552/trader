@@ -69,7 +69,7 @@ class Command(BaseCommand):
         for ticker in symbols:
             self.stdout.write(f'  {ticker}...', ending=' ')
             df = yf.download(ticker, start=start, end=end, auto_adjust=True, progress=False)
-            if df.empty:
+            if df is None or df.empty:
                 self.stdout.write(self.style.WARNING('no data'))
                 continue
             df.columns = [c.lower() for c in df.columns]

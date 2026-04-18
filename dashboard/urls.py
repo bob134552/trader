@@ -15,4 +15,7 @@ urlpatterns = [
     path('htmx/equity-chart/', views.htmx_equity_chart, name='htmx_equity_chart'),
     path('htmx/positions-table/', views.htmx_positions_table, name='htmx_positions_table'),
     path('positions/<str:symbol>/close/', views.close_position, name='close_position'),
+    # Market watch
+    path('market/', views.market_watch, name='market'),
+    path('htmx/stock-snapshot/<str:symbol>/', views.htmx_stock_snapshot, name='htmx_stock_snapshot'),
 ]

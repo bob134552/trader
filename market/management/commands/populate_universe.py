@@ -17,7 +17,6 @@ Usage:
 """
 
 import logging
-from decimal import Decimal
 
 import yfinance as yf
 from alpaca.trading import TradingClient
@@ -167,17 +166,9 @@ def _screen_candidates(
                     info = tickers_obj.tickers[ticker].fast_info
                     price = getattr(info, 'last_price', None) or 0
                     volume = getattr(info, 'three_month_average_volume', None) or 0
-                    name = getattr(info, 'currency', '') and ticker  # fallback to ticker
-
-                    # Try to get full name from regular info (slower but more complete).
-                    try:
-                        full_info = tickers_obj.tickers[ticker].info
-                        name = full_info.get('longName') or full_info.get('shortName') or ticker
-                    except Exception:
-                        name = ticker
 
                     if price >= min_price and volume >= min_volume:
-                        qualified.append((ticker, name))
+                        qualified.append((ticker, ticker))
                 except Exception:
                     pass  # Skip any ticker that fails info lookup
         except Exception as exc:

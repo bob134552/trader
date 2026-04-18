@@ -1,4 +1,4 @@
-akshare==1.18.55
+﻿akshare==1.18.55
 alpaca-py==0.43.2
 annotated-types==0.7.0
 APScheduler==3.11.2
@@ -12,6 +12,7 @@ curl_cffi==0.15.0
 decorator==5.2.1
 diskcache==5.6.3
 Django==6.0.4
+django-browser-reload==1.21.0
 django-htmx==1.27.0
 et_xmlfile==2.0.0
 frozendict==2.4.7

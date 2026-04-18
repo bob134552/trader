@@ -7,7 +7,6 @@ Timestamps as the index (DatetimeIndex).
 """
 
 import pandas as pd
-import pandas_ta as ta
 
 # Columns produced by add_indicators() that the model trains on.
 FEATURE_COLS = [
