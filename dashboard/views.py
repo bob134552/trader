@@ -177,6 +177,13 @@ def market_watch(request):
 
     config = get_active_config()
     watchlist = config.watchlist or []
+    # Guard against JSONField being stored as a raw string after data migration.
+    if isinstance(watchlist, str):
+        import json as _json
+        try:
+            watchlist = _json.loads(watchlist)
+        except (ValueError, TypeError):
+            watchlist = []
 
     # Fall back to all active symbols if watchlist is empty.
     if watchlist:

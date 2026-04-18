@@ -51,19 +51,23 @@ def _build_labels(df: pd.DataFrame) -> pd.Series:
     return (future_return > LABEL_THRESHOLD).astype(int)
 
 
-def train(df: pd.DataFrame, num_boost_round: int = 300) -> lgb.Booster:
+def train(df: pd.DataFrame, num_boost_round: int = 300, raw: bool = True) -> lgb.Booster:
     """
-    Train a LightGBM model on the provided OHLCV DataFrame.
+    Train a LightGBM model on the provided DataFrame.
 
     Args:
-        df: DataFrame with columns open/high/low/close/volume and DatetimeIndex.
+        df: When raw=True, expects OHLCV columns (indicators computed here).
+            When raw=False, expects pre-built FEATURE_COLS + 'label' columns
+            (use this when data from multiple symbols has already been processed
+            per-symbol to avoid rolling windows crossing symbol boundaries).
         num_boost_round: Number of LightGBM boosting rounds.
 
     Returns:
         Trained lgb.Booster. Also saves to MODEL_PATH.
     """
-    df = add_indicators(df)
-    df['label'] = _build_labels(df)
+    if raw:
+        df = add_indicators(df)
+        df['label'] = _build_labels(df)
     df = df.dropna(subset=FEATURE_COLS + ['label'])
 
     if len(df) < MIN_BARS:

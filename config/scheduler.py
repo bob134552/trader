@@ -1,13 +1,16 @@
 """
 APScheduler setup for the trading app.
 
-Jobs run in a background thread inside the Django process.
-Market hours are US Eastern time (America/New_York).
+Uses django-apscheduler so job state is persisted to the DB and misfired
+jobs are recorded even if the server was down when they were due.
+
+Jobs are visible in Django admin under "Django APScheduler".
 
 Schedule:
-  09:32 ET  sync_bars               — download yesterday's daily bar after open
-  09:37 ET  generate_and_route      — run signals after bars are synced
-  every 5m  sync_positions_snapshot — keep positions + portfolio up to date
+  09:32 ET Mon-Fri  sync_bars                — download yesterday's daily bar after open
+  09:37 ET Mon-Fri  generate_and_route       — run signals after bars are synced
+  every 5m  Mon-Fri  sync_positions_snapshot — keep positions + portfolio up to date
+  04:00 ET Sat       retrain_model           — weekly LightGBM retrain
 """
 
 import logging
@@ -15,6 +18,8 @@ import os
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from django_apscheduler.jobstores import DjangoJobStore
+from django_apscheduler.models import DjangoJobExecution
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +32,13 @@ def get_scheduler() -> BackgroundScheduler:
     global _scheduler
     if _scheduler is None:
         _scheduler = BackgroundScheduler(timezone=NY_TZ)
+        _scheduler.add_jobstore(DjangoJobStore(), 'default')
     return _scheduler
+
+
+def delete_old_job_executions(max_age_seconds: int = 604_800):
+    """Prune job execution records older than max_age_seconds (default: 7 days)."""
+    DjangoJobExecution.objects.delete_old_job_executions(max_age_seconds)
 
 
 def start():
@@ -39,11 +50,13 @@ def start():
     if os.environ.get('RUN_MAIN') != 'true' and os.environ.get('DJANGO_SETTINGS_MODULE'):
         # In the reloader's parent process, skip starting the scheduler.
         # The child process (RUN_MAIN=true) will start it.
-        pass
+        return
+
+    from django_apscheduler import util as dj_util
 
     from market.tasks import sync_bars
     from orders.tasks import sync_positions_and_snapshot
-    from strategy.tasks import generate_and_route_signals
+    from strategy.tasks import generate_and_route_signals, retrain_model
 
     scheduler = get_scheduler()
 
@@ -55,6 +68,7 @@ def start():
         CronTrigger(day_of_week='mon-fri', hour=9, minute=32, timezone=NY_TZ),
         id='sync_bars',
         replace_existing=True,
+        misfire_grace_time=300,  # allow up to 5 min late
     )
 
     scheduler.add_job(
@@ -62,6 +76,7 @@ def start():
         CronTrigger(day_of_week='mon-fri', hour=9, minute=37, timezone=NY_TZ),
         id='generate_and_route_signals',
         replace_existing=True,
+        misfire_grace_time=300,
     )
 
     scheduler.add_job(
@@ -69,7 +84,26 @@ def start():
         CronTrigger(day_of_week='mon-fri', hour='9-16', minute='*/5', timezone=NY_TZ),
         id='sync_positions_and_snapshot',
         replace_existing=True,
+        misfire_grace_time=60,
+    )
+
+    scheduler.add_job(
+        retrain_model,
+        CronTrigger(day_of_week='sat', hour=4, minute=0, timezone=NY_TZ),
+        id='retrain_model',
+        replace_existing=True,
+        misfire_grace_time=3600,  # run if server comes up within 1 hour of 04:00
+    )
+
+    # Prune old execution records once a week (Sunday 03:00 ET).
+    scheduler.add_job(
+        delete_old_job_executions,
+        CronTrigger(day_of_week='sun', hour=3, minute=0, timezone=NY_TZ),
+        id='delete_old_job_executions',
+        replace_existing=True,
+        misfire_grace_time=3600,
     )
 
     scheduler.start()
     logger.info('Scheduler started with %d jobs', len(scheduler.get_jobs()))
+

@@ -7,6 +7,7 @@ Timestamps as the index (DatetimeIndex).
 """
 
 import pandas as pd
+import pandas_ta as ta  # noqa: F401 — registers the .ta accessor on DataFrame
 
 # Columns produced by add_indicators() that the model trains on.
 FEATURE_COLS = [
@@ -37,15 +38,33 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     """
     df = df.copy()
 
-    df.ta.rsi(length=14, append=True)
-    df.ta.sma(length=20, append=True)
-    df.ta.sma(length=50, append=True)
-    df.ta.macd(fast=12, slow=26, signal=9, append=True)
-    df.ta.bbands(length=20, std=2, append=True)
+    # Use the functional API (ta.xxx(series)) — always returns Series or
+    # predictably shaped DataFrames, unlike the .ta accessor which varies.
+    close = df['close']
+    df['RSI_14'] = ta.rsi(close, length=14)
+    df['SMA_20'] = ta.sma(close, length=20)
+    df['SMA_50'] = ta.sma(close, length=50)
+
+    macd = ta.macd(close, fast=12, slow=26, signal=9)
+    if macd is not None and not macd.empty:
+        macd.columns = ['MACD_12_26_9', 'MACDh_12_26_9', 'MACDs_12_26_9']
+        df = pd.concat([df, macd], axis=1)
+    else:
+        df['MACD_12_26_9'] = float('nan')
+        df['MACDh_12_26_9'] = float('nan')
+        df['MACDs_12_26_9'] = float('nan')
+
+    bb = ta.bbands(close, length=20, std=2)
+    if bb is not None and not bb.empty:
+        bb.columns = ['BBL_20_2.0', 'BBM_20_2.0', 'BBU_20_2.0', 'BBB_20_2.0', 'BBP_20_2.0']
+        df = pd.concat([df, bb], axis=1)
+    else:
+        for col in ['BBL_20_2.0', 'BBM_20_2.0', 'BBU_20_2.0', 'BBB_20_2.0', 'BBP_20_2.0']:
+            df[col] = float('nan')
 
     df['volume_ratio'] = df['volume'] / df['volume'].rolling(20).mean()
-    df['return_1d'] = df['close'].pct_change(1)
-    df['return_5d'] = df['close'].pct_change(5)
+    df['return_1d'] = close.pct_change(1)
+    df['return_5d'] = close.pct_change(5)
 
     return df
 

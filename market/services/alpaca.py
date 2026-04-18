@@ -111,7 +111,11 @@ def bars_as_dataframe(ticker: str, timeframe: str = Bar.TIMEFRAME_1D) -> pd.Data
         .values('timestamp', 'open', 'high', 'low', 'close', 'volume')
     )
 
-    df = pd.DataFrame.from_records(qs, index='timestamp')
+    records = list(qs)
+    if not records:
+        return pd.DataFrame(columns=['open', 'high', 'low', 'close', 'volume'])
+
+    df = pd.DataFrame.from_records(records, index='timestamp')
     df.index = pd.to_datetime(df.index, utc=True)
     return df
 

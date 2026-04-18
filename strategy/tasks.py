@@ -132,3 +132,38 @@ def generate_and_route_signals():
 
         except Exception:
             logger.exception('Error processing signal for %s', ticker)
+
+
+def retrain_model():
+    """
+    Weekly retrain job: re-runs train_model management command using the
+    current watchlist / active symbols. Runs Saturday morning (configured in
+    config/scheduler.py). Stdout/stderr are captured and forwarded to the
+    logger so they appear in the app log rather than being silently dropped.
+    """
+    import subprocess
+    import sys
+
+    from django.conf import settings
+
+    logger.info('Starting weekly model retrain...')
+    try:
+        result = subprocess.run(
+            [sys.executable, 'manage.py', 'train_model'],
+            cwd=str(settings.BASE_DIR),
+            capture_output=True,
+            text=True,
+            timeout=7200,  # 2-hour hard cap
+        )
+        if result.returncode == 0:
+            logger.info('Weekly retrain completed:\n%s', result.stdout[-3000:])
+        else:
+            logger.error(
+                'Weekly retrain exited with code %d:\n%s',
+                result.returncode,
+                result.stderr[-3000:],
+            )
+    except subprocess.TimeoutExpired:
+        logger.error('Weekly retrain exceeded 2-hour timeout and was killed')
+    except Exception:
+        logger.exception('retrain_model job raised an unexpected exception')

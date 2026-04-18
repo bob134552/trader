@@ -16,7 +16,8 @@ import pandas as pd
 import yfinance as yf
 from django.core.management.base import BaseCommand
 
-from strategy.agent import train
+from strategy.agent import LABEL_THRESHOLD, train
+from strategy.indicators import FEATURE_COLS, MIN_BARS, add_indicators
 from strategy.risk import get_active_config
 
 logger = logging.getLogger(__name__)
@@ -72,20 +73,30 @@ class Command(BaseCommand):
             if df is None or df.empty:
                 self.stdout.write(self.style.WARNING('no data'))
                 continue
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
             df.columns = [c.lower() for c in df.columns]
-            frames.append(df)
-            self.stdout.write(self.style.SUCCESS(f'{len(df)} bars'))
+
+            # Compute indicators per-symbol so rolling windows never cross
+            # symbol boundaries when we later concatenate.
+            df = add_indicators(df)
+            df['label'] = (df['close'].shift(-1) / df['close'] - 1 > LABEL_THRESHOLD).astype(int)
+            df = df.dropna(subset=FEATURE_COLS + ['label'])
+            if len(df) < MIN_BARS:
+                self.stdout.write(self.style.WARNING(f'only {len(df)} usable bars, skipping'))
+                continue
+            frames.append(df[FEATURE_COLS + ['label']])
+            self.stdout.write(self.style.SUCCESS(f'{len(df)} usable bars'))
 
         if not frames:
             self.stderr.write('No data downloaded. Aborting.')
             return
 
-        combined = pd.concat(frames).sort_index()
-        combined = combined[~combined.index.duplicated(keep='last')]
+        combined = pd.concat(frames)
 
-        self.stdout.write(f'Training on {len(combined)} total bars...')
+        self.stdout.write(f'Training on {len(combined):,} total samples across {len(frames)} symbols...')
 
-        model = train(combined, num_boost_round=rounds)
+        model = train(combined, num_boost_round=rounds, raw=False)
 
         importance = dict(zip(model.feature_name(), model.feature_importance()))
         top = sorted(importance.items(), key=lambda x: x[1], reverse=True)[:5]

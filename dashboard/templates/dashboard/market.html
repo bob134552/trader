@@ -93,9 +93,23 @@ const TV_CONFIG = {
   show_popup_button: false,
 };
 
+let _tvContainerSeq = 0;
 function createTVWidget(sym) {
-  document.getElementById('tv-advanced-chart').innerHTML = '';
-  new TradingView.widget(Object.assign({}, TV_CONFIG, { symbol: sym }));
+  _tvContainerSeq++;
+  const seq = _tvContainerSeq;
+  const outer = document.getElementById('tv-advanced-chart');
+  // Clear the container first, then yield to the browser before creating the
+  // new widget — prevents the old widget's async init from reinserting itself.
+  outer.innerHTML = '';
+  setTimeout(function () {
+    if (_tvContainerSeq !== seq) return; // a newer call superseded this one
+    const wrapperId = 'tv_instance_' + seq;
+    const inner = document.createElement('div');
+    inner.id = wrapperId;
+    inner.style.height = '100%';
+    outer.appendChild(inner);
+    new TradingView.widget(Object.assign({}, TV_CONFIG, { container_id: wrapperId, symbol: sym }));
+  }, 0);
 }
 
 createTVWidget("{{ tv_symbol }}");
