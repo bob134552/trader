@@ -51,3 +51,21 @@ class NewsSentiment(models.Model):
 
     def __str__(self):
         return f'{self.ticker} {self.date} sentiment={self.score:.3f}'
+
+
+class NewsArticle(models.Model):
+    article_id = models.IntegerField(unique=True)  # Alpaca's numeric article ID
+    headline = models.TextField()
+    summary = models.TextField(blank=True)
+    url = models.URLField(max_length=500, blank=True)
+    tickers = models.JSONField(default=list)       # list of ticker strings
+    sentiment_score = models.FloatField()
+    published_at = models.DateTimeField()
+    fetched_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-published_at']
+        indexes = [models.Index(fields=['published_at'])]
+
+    def __str__(self):
+        return self.headline[:80]

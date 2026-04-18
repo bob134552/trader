@@ -38,7 +38,11 @@ def sync_positions_and_snapshot():
         # Remove positions that are no longer open.
         open_symbols = {p.symbol for p in positions}
         try:
+            closed_symbols = list(
+                Position.objects.exclude(symbol__in=open_symbols).values_list('symbol', flat=True)
+            )
             Position.objects.exclude(symbol__in=open_symbols).delete()
+            _record_signal_outcomes(closed_symbols)
         except OperationalError:
             logger.warning('DB not ready; skipping position sync')
             return
@@ -69,3 +73,73 @@ def sync_positions_and_snapshot():
 
     except Exception:
         logger.exception('Failed to sync positions from Alpaca')
+
+
+def _record_signal_outcomes(closed_symbols: list[str]) -> None:
+    """
+    For each symbol whose position just closed, find the most recent acted-on
+    Signal without an outcome and mark it win/loss based on fill prices.
+
+    A LONG signal is a win if exit_price > entry_price; SHORT is a win if
+    exit_price < entry_price.
+    """
+    if not closed_symbols:
+        return
+
+    from orders.models import Order
+    from strategy.models import Signal
+
+    for symbol in closed_symbols:
+        # Find the most recent acted-on signal with no outcome yet.
+        signal = (
+            Signal.objects
+            .filter(symbol=symbol, acted_on=True, outcome__isnull=True)
+            .order_by('-created_at')
+            .first()
+        )
+        if signal is None:
+            continue
+
+        # Find the entry fill (buy for LONG, sell for SHORT).
+        entry_side = Order.BUY if signal.direction == Signal.LONG else Order.SELL
+        entry_order = (
+            Order.objects
+            .filter(signal=signal, side=entry_side, status=Order.FILLED)
+            .order_by('created_at')
+            .first()
+        )
+        if entry_order is None or entry_order.filled_price is None:
+            continue
+
+        # Find the closing fill (opposite side, same symbol, after entry).
+        exit_side = Order.SELL if signal.direction == Signal.LONG else Order.BUY
+        exit_order = (
+            Order.objects
+            .filter(
+                symbol=symbol,
+                side=exit_side,
+                status=Order.FILLED,
+                created_at__gt=entry_order.created_at,
+            )
+            .order_by('-created_at')
+            .first()
+        )
+        if exit_order is None or exit_order.filled_price is None:
+            continue
+
+        entry = float(entry_order.filled_price)
+        exit_ = float(exit_order.filled_price)
+
+        if signal.direction == Signal.LONG:
+            outcome = Signal.WIN if exit_ > entry else Signal.LOSS
+        else:
+            outcome = Signal.WIN if exit_ < entry else Signal.LOSS
+
+        signal.outcome = outcome
+        signal.entry_price = entry_order.filled_price
+        signal.exit_price = exit_order.filled_price
+        signal.save(update_fields=['outcome', 'entry_price', 'exit_price'])
+        logger.info(
+            'Signal %d (%s %s) closed as %s (entry=%.4f exit=%.4f)',
+            signal.pk, symbol, signal.direction, outcome, entry, exit_,
+        )

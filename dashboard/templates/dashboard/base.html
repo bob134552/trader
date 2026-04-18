@@ -47,6 +47,10 @@
          class="text-sm {% if request.resolver_match.url_name == 'market' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
         Market
       </a>
+      <a href="{% url 'dashboard:query' %}"
+         class="text-sm {% if request.resolver_match.url_name == 'query' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
+        Query
+      </a>
       <a href="{% url 'dashboard:settings' %}"
          class="ml-auto text-sm {% if request.resolver_match.url_name == 'settings' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
         Settings

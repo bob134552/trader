@@ -23,6 +23,43 @@ from strategy.risk import get_active_config
 logger = logging.getLogger(__name__)
 
 
+def _load_feedback_rows() -> pd.DataFrame:
+    """
+    Build a DataFrame of training rows from Signal records that have a
+    confirmed outcome (win/loss).  Each row uses the indicator snapshot
+    stored in Signal.features at the time of signal generation.
+
+    A WIN label = 1 if the signal was LONG, 0 if it was SHORT.
+    A LOSS label = 0 if the signal was LONG, 1 if it was SHORT.
+    (i.e. label always means "next bar went up".)
+    """
+    from strategy.models import Signal
+
+    qs = Signal.objects.filter(
+        outcome__isnull=False,
+        acted_on=True,
+    ).values('direction', 'outcome', 'features')
+
+    rows = []
+    for record in qs:
+        features = record['features']
+        # Only use rows where all feature columns were captured.
+        if not all(col in features for col in FEATURE_COLS):
+            continue
+        is_long = record['direction'] == Signal.LONG
+        is_win = record['outcome'] == Signal.WIN
+        # label=1 means price went up; derive from direction + outcome.
+        label = int(is_long == is_win)
+        row = {col: features[col] for col in FEATURE_COLS}
+        row['label'] = label
+        rows.append(row)
+
+    if not rows:
+        return pd.DataFrame()
+
+    return pd.DataFrame(rows, columns=FEATURE_COLS + ['label'])
+
+
 class Command(BaseCommand):
     help = 'Train the LightGBM signal model on historical data.'
 
@@ -93,6 +130,16 @@ class Command(BaseCommand):
             return
 
         combined = pd.concat(frames)
+
+        # Append live-traded feedback rows (signals with confirmed win/loss outcomes).
+        feedback_df = _load_feedback_rows()
+        if not feedback_df.empty:
+            combined = pd.concat([combined, feedback_df], ignore_index=True)
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f'Appended {len(feedback_df)} feedback rows from live trades.'
+                )
+            )
 
         self.stdout.write(f'Training on {len(combined):,} total samples across {len(frames)} symbols...')
 

@@ -28,4 +28,86 @@
   </div>
 </div>
 
+<!-- Recent News -->
+<div class="mt-8 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+  <div class="flex items-center justify-between mb-4">
+    <h2 class="text-sm font-medium text-zinc-400">Recent News</h2>
+    <div class="flex items-center gap-2">
+      <form method="get" class="flex gap-2">
+        <input
+          type="text"
+          name="ticker"
+          value="{{ ticker_filter }}"
+          placeholder="Filter ticker"
+          class="bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs rounded px-2 py-1 w-32 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder:text-zinc-500"
+        />
+        <button type="submit"
+          class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-2 py-1 rounded transition-colors">
+          Filter
+        </button>
+        {% if ticker_filter %}
+        <a href="{% url 'dashboard:home' %}" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Clear</a>
+        {% endif %}
+      </form>
+      <span class="text-xs text-zinc-600">{{ articles|length }} article{{ articles|length|pluralize }}</span>
+    </div>
+  </div>
+
+  {% if articles %}
+  <div class="space-y-2 max-h-[36rem] overflow-y-auto pr-1">
+    {% for article in articles %}
+    {% with score=article.sentiment_score %}
+    <div class="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2.5 flex flex-col gap-1.5">
+
+      <div class="flex items-start justify-between gap-4">
+        {% if article.url %}
+        <a href="{{ article.url }}" target="_blank" rel="noopener noreferrer"
+           class="text-sm text-zinc-100 hover:text-indigo-400 leading-snug break-words flex-1 min-w-0">
+          {{ article.headline }}
+        </a>
+        {% else %}
+        <span class="text-sm text-zinc-100 leading-snug break-words flex-1 min-w-0">{{ article.headline }}</span>
+        {% endif %}
+
+        <div class="shrink-0">
+          {% if score >= 0.3 %}
+          <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-emerald-900 text-emerald-300">+{{ score|floatformat:3 }}</span>
+          {% elif score <= -0.3 %}
+          <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-red-900 text-red-300">{{ score|floatformat:3 }}</span>
+          {% else %}
+          <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-zinc-700 text-zinc-400">{% if score >= 0 %}+{% endif %}{{ score|floatformat:3 }}</span>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if article.summary %}
+      <p class="text-xs text-zinc-400 leading-relaxed">{{ article.summary|truncatechars:160 }}</p>
+      {% endif %}
+
+      <div class="flex items-center gap-2 flex-wrap">
+        {% for ticker in article.tickers %}
+        <a href="?ticker={{ ticker }}"
+           class="text-xs font-mono bg-zinc-700 hover:bg-zinc-600 text-zinc-300 px-1.5 py-0.5 rounded transition-colors">
+          {{ ticker }}
+        </a>
+        {% endfor %}
+        <span class="text-xs text-zinc-600 ml-auto">{{ article.published_at|date:"M j H:i" }} UTC</span>
+      </div>
+
+    </div>
+    {% endwith %}
+    {% endfor %}
+  </div>
+
+  {% else %}
+  <div class="py-12 text-center text-zinc-600 text-sm">
+    {% if ticker_filter %}
+    No articles for <span class="font-mono text-zinc-400">{{ ticker_filter }}</span>.
+    {% else %}
+    No news yet. Run <code class="text-zinc-400">sync_news_sentiment</code> to populate.
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
 {% endblock %}

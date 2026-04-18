@@ -17,8 +17,17 @@ from .forms import StrategyConfigForm
 
 @login_required
 def home(request):
+    from market.models import NewsArticle
     snapshot = PortfolioSnapshot.objects.first()
-    context = {'snapshot': snapshot}
+    ticker_filter = request.GET.get('ticker', '').upper().strip()
+    news_qs = NewsArticle.objects.all()
+    if ticker_filter:
+        news_qs = news_qs.filter(tickers__contains=ticker_filter)
+    context = {
+        'snapshot': snapshot,
+        'articles': list(news_qs[:100]),
+        'ticker_filter': ticker_filter,
+    }
     return render(request, 'dashboard/home.html', context)
 
 
@@ -59,29 +68,29 @@ def signals(request):
 
 _WATCHLIST_PRESETS = [
     # --- Equities by sector ---
-    {'label': 'Mega-cap Tech',   'tickers': 'AAPL, MSFT, GOOGL, AMZN, NVDA, META, TSLA',          'group': 'Equities'},
-    {'label': 'Semiconductors',  'tickers': 'NVDA, AMD, INTC, QCOM, AVGO, MU, AMAT, LRCX',        'group': 'Equities'},
-    {'label': 'Finance',         'tickers': 'JPM, BAC, GS, MS, WFC, C, BLK, AXP',                 'group': 'Equities'},
-    {'label': 'Healthcare',      'tickers': 'JNJ, UNH, PFE, ABBV, MRK, LLY, BMY, AMGN',          'group': 'Equities'},
-    {'label': 'Energy',          'tickers': 'XOM, CVX, COP, SLB, OXY, MPC, PSX, VLO',            'group': 'Equities'},
-    {'label': 'Consumer',        'tickers': 'WMT, COST, TGT, HD, LOW, NKE, SBUX, MCD',           'group': 'Equities'},
-    {'label': 'Industrials',     'tickers': 'CAT, DE, HON, GE, RTX, LMT, BA, UPS',               'group': 'Equities'},
-    {'label': 'Real Estate',     'tickers': 'AMT, PLD, EQIX, SPG, PSA, O, DLR, WELL',            'group': 'Equities'},
+    {'label': 'Mega-cap Tech',    'tickers': 'AAPL, MSFT, GOOGL, AMZN, NVDA, META, TSLA',          'group': 'Equities', 'recommended': True},
+    {'label': 'Semiconductors',   'tickers': 'NVDA, AMD, INTC, QCOM, AVGO, MU, AMAT, LRCX',        'group': 'Equities'},
+    {'label': 'Finance',          'tickers': 'JPM, BAC, GS, MS, WFC, C, BLK, AXP',                 'group': 'Equities'},
+    {'label': 'Healthcare',       'tickers': 'JNJ, UNH, PFE, ABBV, MRK, LLY, BMY, AMGN',          'group': 'Equities'},
+    {'label': 'Energy',           'tickers': 'XOM, CVX, COP, SLB, OXY, MPC, PSX, VLO',            'group': 'Equities'},
+    {'label': 'Consumer',         'tickers': 'WMT, COST, TGT, HD, LOW, NKE, SBUX, MCD',           'group': 'Equities'},
+    {'label': 'Industrials',      'tickers': 'CAT, DE, HON, GE, RTX, LMT, BA, UPS',               'group': 'Equities'},
+    {'label': 'Real Estate',      'tickers': 'AMT, PLD, EQIX, SPG, PSA, O, DLR, WELL',            'group': 'Equities'},
     # --- ETFs ---
-    {'label': 'Broad Market',    'tickers': 'SPY, QQQ, IWM, DIA, VTI',                           'group': 'ETFs'},
-    {'label': 'Sector ETFs',     'tickers': 'XLK, XLF, XLE, XLV, XLY, XLP, XLI, XLB, XLRE, XLU', 'group': 'ETFs'},
-    {'label': 'High Return',     'tickers': 'TQQQ, UPRO, SOXL, LABU, NAIL, FNGU',               'group': 'ETFs'},
-    {'label': 'Dividend/Income', 'tickers': 'VYM, SCHD, HDV, DVY, JEPI, JEPQ, DIVO',            'group': 'ETFs'},
-    {'label': 'International',   'tickers': 'EFA, EEM, VEA, VWO, IEFA, ACWI, EWJ, FXI',         'group': 'ETFs'},
-    {'label': 'Bonds',           'tickers': 'TLT, IEF, SHY, BND, AGG, HYG, LQD',               'group': 'ETFs'},
-    {'label': 'Commodities',     'tickers': 'GLD, SLV, USO, UNG, PDBC, DBC, CORN',              'group': 'ETFs'},
-    {'label': 'Volatility',      'tickers': 'UVXY, SVXY, VXX',                                  'group': 'ETFs'},
+    {'label': 'Broad Market',     'tickers': 'SPY, QQQ, IWM, DIA, VTI',                           'group': 'ETFs', 'recommended': True},
+    {'label': 'Sector ETFs',      'tickers': 'XLK, XLF, XLE, XLV, XLY, XLP, XLI, XLB, XLRE, XLU', 'group': 'ETFs'},
+    {'label': 'High Return',      'tickers': 'TQQQ, UPRO, SOXL, LABU, NAIL, FNGU',               'group': 'ETFs'},
+    {'label': 'Dividend/Income',  'tickers': 'VYM, SCHD, HDV, DVY, JEPI, JEPQ, DIVO',            'group': 'ETFs'},
+    {'label': 'International',    'tickers': 'EFA, EEM, VEA, VWO, IEFA, ACWI, EWJ, FXI',         'group': 'ETFs'},
+    {'label': 'Bonds',            'tickers': 'TLT, IEF, SHY, BND, AGG, HYG, LQD',               'group': 'ETFs'},
+    {'label': 'Commodities',      'tickers': 'GLD, SLV, USO, UNG, PDBC, DBC, CORN',              'group': 'ETFs'},
+    {'label': 'Volatility',       'tickers': 'UVXY, SVXY, VXX',                                  'group': 'ETFs'},
     # --- Themes ---
-    {'label': 'AI & Cloud',      'tickers': 'NVDA, MSFT, GOOGL, AMD, SMCI, ARM, PLTR, AI',      'group': 'Themes'},
-    {'label': 'EV & Clean Energy','tickers': 'TSLA, RIVN, NIO, LCID, ENPH, FSLR, NEE, CEG',    'group': 'Themes'},
-    {'label': 'Biotech',         'tickers': 'MRNA, BNTX, REGN, VRTX, GILD, BIIB, INCY, SRPT', 'group': 'Themes'},
-    {'label': 'Crypto-adjacent', 'tickers': 'COIN, MSTR, RIOT, MARA, CLSK, BTBT',              'group': 'Themes'},
-    {'label': 'Defence',         'tickers': 'LMT, RTX, NOC, GD, HII, LDOS, BAH',              'group': 'Themes'},
+    {'label': 'AI & Cloud',       'tickers': 'NVDA, MSFT, GOOGL, AMD, SMCI, ARM, PLTR, AI',      'group': 'Themes', 'recommended': True},
+    {'label': 'EV & Clean Energy', 'tickers': 'TSLA, RIVN, NIO, LCID, ENPH, FSLR, NEE, CEG',    'group': 'Themes'},
+    {'label': 'Biotech',          'tickers': 'MRNA, BNTX, REGN, VRTX, GILD, BIIB, INCY, SRPT', 'group': 'Themes'},
+    {'label': 'Crypto-adjacent',  'tickers': 'COIN, MSTR, RIOT, MARA, CLSK, BTBT',              'group': 'Themes'},
+    {'label': 'Defence',          'tickers': 'LMT, RTX, NOC, GD, HII, LDOS, BAH',              'group': 'Themes'},
 ]
 
 
@@ -104,6 +113,51 @@ def settings_view(request):
 
 
 # --- HTMX partials -----------------------------------------------------------
+
+@login_required
+def query_model(request):
+    """
+    Run the model on demand for any ticker the user types in.
+    Also shows the last 10 signals for that ticker with their outcomes.
+    """
+    result = None
+    ticker = ''
+    recent_signals = []
+
+    if request.method == 'POST':
+        ticker = request.POST.get('ticker', '').upper().strip()
+        if ticker:
+            from market.services.alpaca import bars_as_dataframe
+            from strategy.agent import load_model, predict
+            from strategy.tasks import MIN_BARS_REQUIRED as TASK_MIN, _get_today_sentiment
+
+            df = bars_as_dataframe(ticker)
+            if df.empty or len(df) < TASK_MIN:
+                result = {
+                    'error': f'Not enough bar history for {ticker} ({len(df)} bars, need {TASK_MIN}).',
+                }
+            else:
+                model = load_model()
+                prediction = predict(df, model=model)
+                sentiment = _get_today_sentiment(ticker)
+                result = {
+                    'ticker': ticker,
+                    'direction': prediction['direction'],
+                    'confidence': prediction['confidence'],
+                    'sentiment': sentiment,
+                    'features': prediction['features'],
+                }
+
+            recent_signals = list(
+                Signal.objects.filter(symbol=ticker).order_by('-created_at')[:10]
+            )
+
+    return render(request, 'dashboard/query.html', {
+        'result': result,
+        'ticker': ticker,
+        'recent_signals': recent_signals,
+    })
+
 
 @login_required
 def htmx_portfolio_stats(request):

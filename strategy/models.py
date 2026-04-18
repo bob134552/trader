@@ -26,12 +26,28 @@ class Signal(models.Model):
         (HOLD, 'Hold'),
     ]
 
+    WIN = 'win'
+    LOSS = 'loss'
+    OUTCOME_CHOICES = [
+        (WIN, 'Win'),
+        (LOSS, 'Loss'),
+    ]
+
     symbol = models.CharField(max_length=10)
     direction = models.CharField(max_length=5, choices=DIRECTION_CHOICES)
     confidence = models.FloatField()
     features = models.JSONField(default=dict)  # indicator snapshot at signal time
     acted_on = models.BooleanField(default=False)
     blocked_reason = models.CharField(max_length=255, blank=True)
+    outcome = models.CharField(
+        max_length=4,
+        choices=OUTCOME_CHOICES,
+        null=True,
+        blank=True,
+        help_text='Set when the related position closes. Used for model feedback.',
+    )
+    entry_price = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    exit_price = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -1,0 +1,116 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Query Model{% endblock %}
+
+{% block content %}
+<div class="px-6 py-6 max-w-3xl mx-auto">
+
+  <h1 class="text-xl font-semibold text-white mb-6">Query Model</h1>
+
+  <form method="post" class="flex gap-2 mb-8">
+    {% csrf_token %}
+    <input
+      type="text"
+      name="ticker"
+      value="{{ ticker }}"
+      placeholder="Ticker (e.g. AAPL)"
+      autofocus
+      class="bg-zinc-800 border border-zinc-700 text-zinc-100 text-sm rounded px-3 py-2 w-48 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder:text-zinc-500 uppercase"
+    />
+    <button type="submit"
+      class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm px-4 py-2 rounded transition-colors">
+      Run
+    </button>
+  </form>
+
+  {% if result %}
+
+    {% if result.error %}
+    <div class="bg-red-950 border border-red-800 text-red-300 text-sm rounded-lg px-4 py-3 mb-6">
+      {{ result.error }}
+    </div>
+
+    {% else %}
+    <!-- Signal result -->
+    <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-5 mb-6">
+      <div class="flex items-center justify-between mb-4">
+        <span class="text-lg font-semibold text-white">{{ result.ticker }}</span>
+        <div class="flex items-center gap-3">
+          {% if result.direction == 'LONG' %}
+          <span class="text-sm font-medium px-3 py-1 rounded-full bg-emerald-900 text-emerald-300">LONG</span>
+          {% elif result.direction == 'SHORT' %}
+          <span class="text-sm font-medium px-3 py-1 rounded-full bg-red-900 text-red-300">SHORT</span>
+          {% else %}
+          <span class="text-sm font-medium px-3 py-1 rounded-full bg-zinc-700 text-zinc-400">HOLD</span>
+          {% endif %}
+          <span class="text-sm text-zinc-400">{{ result.confidence|floatformat:1 }}% confidence</span>
+        </div>
+      </div>
+
+      {% if result.sentiment is not None %}
+      <div class="flex items-center gap-2 mb-4">
+        <span class="text-xs text-zinc-500">News sentiment today:</span>
+        {% if result.sentiment >= 0.3 %}
+        <span class="text-xs px-1.5 py-0.5 rounded-full bg-emerald-900 text-emerald-300">+{{ result.sentiment|floatformat:3 }}</span>
+        {% elif result.sentiment <= -0.3 %}
+        <span class="text-xs px-1.5 py-0.5 rounded-full bg-red-900 text-red-300">{{ result.sentiment|floatformat:3 }}</span>
+        {% else %}
+        <span class="text-xs px-1.5 py-0.5 rounded-full bg-zinc-800 text-zinc-400">{% if result.sentiment >= 0 %}+{% endif %}{{ result.sentiment|floatformat:3 }}</span>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      <!-- Feature table -->
+      <h3 class="text-xs font-medium text-zinc-500 uppercase tracking-wider mb-2">Indicator snapshot</h3>
+      <div class="grid grid-cols-2 gap-x-6 gap-y-1">
+        {% for key, val in result.features.items %}
+        <div class="flex justify-between text-xs border-b border-zinc-800 py-1">
+          <span class="text-zinc-400 font-mono">{{ key }}</span>
+          <span class="text-zinc-200">
+            {% if val is not None %}{{ val|floatformat:4 }}{% else %}—{% endif %}
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+  {% endif %}
+
+  <!-- Recent signal history for this ticker -->
+  {% if recent_signals %}
+  <div class="bg-zinc-900 border border-zinc-800 rounded-lg p-4">
+    <h2 class="text-sm font-medium text-zinc-400 mb-3">Recent signals for {{ ticker }}</h2>
+    <div class="space-y-1">
+      {% for sig in recent_signals %}
+      <div class="flex items-center gap-3 text-xs py-1 border-b border-zinc-800 last:border-0">
+        <span class="text-zinc-500 w-32 shrink-0">{{ sig.created_at|date:"M j Y H:i" }}</span>
+
+        {% if sig.direction == 'LONG' %}
+        <span class="px-1.5 py-0.5 rounded bg-emerald-900 text-emerald-300">LONG</span>
+        {% elif sig.direction == 'SHORT' %}
+        <span class="px-1.5 py-0.5 rounded bg-red-900 text-red-300">SHORT</span>
+        {% else %}
+        <span class="px-1.5 py-0.5 rounded bg-zinc-700 text-zinc-400">HOLD</span>
+        {% endif %}
+
+        <span class="text-zinc-400">{{ sig.confidence|floatformat:1 }}%</span>
+
+        {% if sig.outcome == 'win' %}
+        <span class="ml-auto px-1.5 py-0.5 rounded bg-emerald-900 text-emerald-300">WIN</span>
+        {% elif sig.outcome == 'loss' %}
+        <span class="ml-auto px-1.5 py-0.5 rounded bg-red-900 text-red-300">LOSS</span>
+        {% else %}
+        <span class="ml-auto text-zinc-600">open</span>
+        {% endif %}
+
+        {% if sig.entry_price and sig.exit_price %}
+        <span class="text-zinc-500">{{ sig.entry_price }} → {{ sig.exit_price }}</span>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}

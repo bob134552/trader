@@ -10,6 +10,7 @@ urlpatterns = [
     path('orders/', views.orders, name='orders'),
     path('signals/', views.signals, name='signals'),
     path('settings/', views.settings_view, name='settings'),
+    path('query/', views.query_model, name='query'),
     # HTMX partials
     path('htmx/portfolio-stats/', views.htmx_portfolio_stats, name='htmx_portfolio_stats'),
     path('htmx/equity-chart/', views.htmx_equity_chart, name='htmx_equity_chart'),
