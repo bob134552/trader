@@ -1,6 +1,343 @@
 # Trading App
 
-A local AI-driven stock trading app. A LightGBM model generates directional signals from technical indicators. A deterministic risk engine gates every signal before any order is placed. A Django dashboard lets you monitor positions, review signal history, tweak risk settings, and watch real-time charts. All trading is paper-only by default.
+A local AI-driven stock trading app. A LightGBM model generates directional signals from technical indicators, filtered by a news sentiment gate. A deterministic risk engine checks every signal before any order is placed. A Django dashboard lets you monitor positions, review signal history, tweak risk settings, and watch real-time charts. All trading is paper-only by default.
+
+---
+
+## Stack
+
+| Layer | Technology |
+|---|---|
+| Web framework | Django 6.0 |
+| ML model | LightGBM (binary classifier) |
+| Technical indicators | pandas-ta (RSI, SMA, MACD, Bollinger Bands, volume ratio) |
+| News sentiment | Alpaca News API + VADER |
+| Broker | Alpaca Markets (paper trading via alpaca-py) |
+| Scheduler | APScheduler 3 + django-apscheduler (DB-persisted) |
+| Database | PostgreSQL 16 (Docker) |
+| Dashboard updates | django-htmx |
+| Hot reload (dev) | django-browser-reload |
+
+---
+
+## Prerequisites
+
+- **Python 3.13**
+- **Docker Desktop** — for PostgreSQL.
+- **Alpaca Markets account** — free paper trading at [alpaca.markets](https://alpaca.markets). No funded account needed.
+- Git.
+
+---
+
+## 1. Get Alpaca API Keys
+
+1. Sign up at [https://alpaca.markets](https://alpaca.markets).
+2. Switch to **Paper Trading** using the toggle in the top-left.
+3. Go to **Overview → API Keys → Generate New Key**.
+4. Copy both the **API Key ID** and the **Secret Key** — the secret is only shown once.
+
+---
+
+## 2. Clone and Set Up the Environment
+
+```bash
+git clone <your-repo-url>
+cd trading
+
+# Create venv with Python 3.13
+py -3.13 -m venv env          # Windows
+python3.13 -m venv env        # Mac/Linux
+
+# Activate
+.\env\Scripts\Activate.ps1    # Windows PowerShell
+source env/bin/activate        # Mac/Linux
+
+pip install -r requirements.txt
+```
+
+---
+
+## 3. Configure Environment Variables
+
+Edit `.env` in the project root:
+
+```env
+SECRET_KEY=replace-with-a-long-random-string
+ALPACA_API_KEY=your-alpaca-api-key-id
+ALPACA_SECRET_KEY=your-alpaca-secret-key
+ALPACA_PAPER=True
+
+# PostgreSQL (matches docker-compose defaults)
+DB_ENGINE=postgres
+DB_NAME=trader
+DB_USER=trader
+DB_PASSWORD=trader
+DB_HOST=localhost
+DB_PORT=5432
+```
+
+Generate a `SECRET_KEY`:
+
+```bash
+python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+```
+
+> `.env` is in `.gitignore` and will never be committed.
+
+---
+
+## 4. Start PostgreSQL
+
+```bash
+docker-compose up -d
+```
+
+---
+
+## 5. Database Setup
+
+```bash
+python manage.py migrate
+```
+
+Creates all tables: symbols, bars, news sentiment, signals, orders, positions, portfolio snapshots, and APScheduler job records.
+
+---
+
+## 6. Create an Admin User
+
+```bash
+python manage.py createsuperuser
+```
+
+Gives access to Django admin at `http://localhost:8000/admin` — useful for managing watchlists, reviewing signals, and loading risk profile presets.
+
+---
+
+## 7. Populate the Trading Universe
+
+Pulls all tradeable US equities from Alpaca and applies liquidity filters:
+
+```bash
+python manage.py populate_universe
+```
+
+Default filters:
+
+| Filter | Default | Rationale |
+|---|---|---|
+| Minimum price | $5 | Avoids penny stocks |
+| Minimum 30-day avg volume | 500,000 shares | Ensures liquidity |
+| Maximum symbols | 200 | Keeps inference time reasonable |
+
+```bash
+# Custom filters
+python manage.py populate_universe --min-price 10 --min-volume 1000000 --max-symbols 100
+```
+
+Re-run occasionally to refresh as stocks list and delist.
+
+**Watchlist override**: To restrict trading to specific tickers, add them to the `watchlist` field in `StrategyConfig` (via admin or the settings page). An empty watchlist means "scan all active symbols."
+
+---
+
+## 8. Backfill Historical Bars
+
+Populates the `Bar` table from Alpaca for the last 180 days (required for model inference):
+
+```bash
+python manage.py backfill_bars
+
+# Custom date range or specific symbols
+python manage.py backfill_bars --days 365
+python manage.py backfill_bars --symbols AAPL MSFT NVDA
+```
+
+---
+
+## 9. Train the Model
+
+Downloads 3 years of daily bars from Yahoo Finance and trains the LightGBM binary classifier. Saves to `models/lgbm.pkl`.
+
+```bash
+python manage.py train_model
+
+# Specify symbols and history explicitly
+python manage.py train_model --symbols AAPL TSLA MSFT --years 5 --rounds 500
+```
+
+Training prints the top 5 most predictive features. The model is automatically retrained every Saturday at 04:00 ET while the server is running.
+
+---
+
+## 10. Run a Backtest (Optional)
+
+Walk-forward backtest using PyBroker. Trains on the first 70% of each window, tests on the remaining 30%. Prints Sharpe ratio, win rate, max drawdown, and total return.
+
+```bash
+python manage.py run_backtest
+
+python manage.py run_backtest --symbols AAPL TSLA --start 2021-01-01 --windows 5 --cash 100000
+```
+
+---
+
+## 11. Run the Development Server
+
+```bash
+python manage.py runserver
+```
+
+APScheduler starts automatically. On weekdays:
+
+| Time (US Eastern) | Job |
+|---|---|
+| 09:30 | Fetch last 24h of Alpaca news, score sentiment with VADER, store in DB |
+| 09:32 | Download yesterday's daily bar for all active symbols |
+| 09:37 | Run the model, apply sentiment filter, check risk rules, route approved orders |
+| Every 5 min (09:00–16:00) | Sync open positions and record a portfolio snapshot |
+| Saturday 04:00 | Retrain LightGBM model |
+| Sunday 03:00 | Prune APScheduler job execution records older than 7 days |
+
+Job execution history is visible in Django admin under **Django APScheduler**.
+
+---
+
+## 12. Risk Settings and Profiles
+
+Go to `http://localhost:8000/settings/` to configure:
+
+- **Position size** — max % of portfolio per trade
+- **Daily loss cap** — halts trading if the daily loss threshold is hit
+- **Stop loss** — per-trade stop loss %
+- **Min signal confidence** — filters weak model predictions
+
+Three one-click presets are available on the settings page:
+
+| Profile | Max Position | Daily Loss Cap | Stop Loss | Min Confidence |
+|---|---|---|---|---|
+| Conservative | 5% | 1% | 1.5% | 65% |
+| Medium | 10% | 2% | 2% | 60% |
+| Aggressive | 20% | 5% | 3% | 55% |
+
+You can also load preset profiles via Django admin: select any `StrategyConfig` row and run the **Load conservative / medium / aggressive presets** action.
+
+---
+
+## 13. Enable Auto-Trading
+
+Auto-trading is **off by default**. Signals are generated and logged but no orders are placed.
+
+To enable:
+
+1. Go to `http://localhost:8000/settings/`
+2. Check **Auto trade** and click **Save Settings**.
+3. Verify risk limits before saving.
+
+Or via admin: **Strategy → Strategy configs → default → Auto trade**.
+
+---
+
+## How the Signal Pipeline Works
+
+```
+sync_news_sentiment()           09:30 ET
+  └─ Alpaca News API → VADER compound score → NewsSentiment table
+
+sync_bars()                     09:32 ET
+  └─ Alpaca market data → Bar table
+
+generate_and_route_signals()    09:37 ET
+  ├─ Load active symbols (watchlist or full universe)
+  ├─ Pre-screen: momentum + volume filter
+  ├─ For each symbol:
+  │   ├─ bars_as_dataframe() → load bar history from DB
+  │   ├─ predict() → LightGBM inference → direction + confidence
+  │   ├─ Sentiment gate: suppress LONG on strong negative news (< -0.3)
+  │   │                  suppress SHORT on strong positive news (> +0.3)
+  │   ├─ Signal.create() → persisted to DB
+  │   └─ RiskEngine.check() → approved → execute_signal() → Alpaca order
+  └─ Blocked signals logged with reason
+```
+
+---
+
+## News Sentiment
+
+News is fetched from the Alpaca News API (same credentials, no extra key). Each headline and summary is scored with VADER. The daily mean score per ticker is stored in `NewsSentiment` and used as a gate before signal execution:
+
+- Score `< -0.3` → LONG signal suppressed
+- Score `> +0.3` → SHORT signal suppressed
+- No data for today → signal passes through (fails safe)
+
+The sentiment score is also stored in `Signal.features` for later review. Tune the `STRONG = 0.3` threshold in `strategy/tasks.py`.
+
+---
+
+## Project Structure
+
+```
+trading/
+  config/
+    settings.py
+    scheduler.py              ← APScheduler job definitions (6 jobs)
+    urls.py, wsgi.py
+  market/
+    models.py                 ← Symbol, Bar, NewsSentiment
+    services/
+      alpaca.py               ← bar sync, latest price, news fetch
+    tasks.py                  ← sync_bars, sync_news_sentiment
+    management/commands/
+      populate_universe.py    ← python manage.py populate_universe
+      backfill_bars.py        ← python manage.py backfill_bars
+  strategy/
+    models.py                 ← StrategyConfig, Signal
+    indicators.py             ← pandas-ta feature definitions (14 features)
+    agent.py                  ← LightGBM train + predict
+    risk.py                   ← RiskEngine, rule checks
+    tasks.py                  ← generate_and_route_signals, retrain_model
+    management/commands/
+      train_model.py          ← python manage.py train_model
+      run_backtest.py         ← python manage.py run_backtest
+  orders/
+    models.py                 ← Order, Position, PortfolioSnapshot
+    executor.py               ← qty calculation + Alpaca order submission
+    tasks.py                  ← sync_positions_and_snapshot
+  dashboard/
+    views.py                  ← home, positions, orders, signals, settings, market watch
+    forms.py                  ← StrategyConfigForm with watchlist text conversion
+    urls.py
+    templates/dashboard/
+      base.html               ← dark zinc layout, nav, HTMX + Tailwind CDN
+      home.html               ← equity curve + portfolio stats
+      positions.html          ← open positions with close button
+      orders.html             ← order history, filterable by status
+      signals.html            ← signal log, filterable by direction
+      market.html             ← TradingView chart + live snapshot metrics
+      settings.html           ← risk settings form, preset profiles, watchlist groups
+      login.html
+      partials/
+        portfolio_stats.html  ← HTMX stat cards (equity, cash, buying power, P&L)
+        equity_chart.html     ← TradingView lightweight-charts area chart
+        positions_table.html  ← HTMX-refreshable positions table
+        stock_snapshot.html   ← HTMX metrics cards for market watch (15 s refresh)
+  models/
+    lgbm.pkl                  ← trained LightGBM model (generated by train_model)
+  logs/
+    trader.log                ← rotating app log (10 MB, 5 backups)
+```
+
+---
+
+## Going Live (Read Before Flipping the Switch)
+
+1. Run paper trading for at least **10 full market sessions** and compare live results to the backtest.
+2. Review every blocked and filled order in the admin.
+3. Set conservative risk limits first: `max_position_pct = 5`, `daily_loss_cap_pct = 1`.
+4. Only then set `ALPACA_PAPER=False` in `.env` and restart the server.
+5. Alpaca's paper and live environments use separate API keys — generate a new key pair in the **Live Trading** section of the Alpaca dashboard.
+
+> The app submits market orders only. For live trading, consider adding bracket orders (stop loss + take profit) in `orders/executor.py` before going live.
 
 ---
 

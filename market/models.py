@@ -36,3 +36,18 @@ class Bar(models.Model):
 
     def __str__(self):
         return f'{self.symbol.ticker} {self.timestamp:%Y-%m-%d} ({self.timeframe})'
+
+
+class NewsSentiment(models.Model):
+    ticker = models.CharField(max_length=10, db_index=True)
+    date = models.DateField()
+    score = models.FloatField(help_text='Mean VADER compound score (-1.0 to +1.0)')
+    article_count = models.IntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [['ticker', 'date']]
+        indexes = [models.Index(fields=['ticker', 'date'])]
+
+    def __str__(self):
+        return f'{self.ticker} {self.date} sentiment={self.score:.3f}'

@@ -49,6 +49,20 @@ def _prescreen(tickers: list[str]) -> list[str]:
     return passed
 
 
+def _get_today_sentiment(ticker: str) -> float | None:
+    """
+    Return today's mean VADER sentiment score for *ticker* from the DB,
+    or None if no record exists (sync_news_sentiment hasn't run yet today).
+    """
+    import datetime
+    from market.models import NewsSentiment
+    try:
+        record = NewsSentiment.objects.get(ticker=ticker, date=datetime.date.today())
+        return record.score
+    except NewsSentiment.DoesNotExist:
+        return None
+
+
 def generate_and_route_signals():
     """
     For every active symbol (or watchlist subset if configured):
@@ -104,11 +118,31 @@ def generate_and_route_signals():
 
             result = predict(df)
 
+            # --- News sentiment gate ---
+            # If today's sentiment is strongly negative and the model says LONG,
+            # skip. If strongly positive and model says SHORT, skip.
+            # Threshold ±0.3 keeps neutral news out of the filter entirely.
+            sentiment_score = _get_today_sentiment(ticker)
+            if sentiment_score is not None:
+                STRONG = 0.3
+                if result['direction'] == Signal.LONG and sentiment_score < -STRONG:
+                    logger.info(
+                        '%s: LONG signal suppressed — negative news sentiment (%.3f)',
+                        ticker, sentiment_score,
+                    )
+                    continue
+                if result['direction'] == Signal.SHORT and sentiment_score > STRONG:
+                    logger.info(
+                        '%s: SHORT signal suppressed — positive news sentiment (%.3f)',
+                        ticker, sentiment_score,
+                    )
+                    continue
+
             signal = Signal.objects.create(
                 symbol=ticker,
                 direction=result['direction'],
                 confidence=result['confidence'],
-                features=result['features'],
+                features={**result['features'], 'sentiment_score': sentiment_score},
             )
 
             approved, reason = risk_engine.check(signal, snapshot)
