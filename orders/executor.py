@@ -31,10 +31,18 @@ def _get_trading_client() -> TradingClient:
     return _trading_client
 
 
-def calculate_qty(signal: Signal, snapshot: PortfolioSnapshot, max_position_pct: float) -> int:
+def calculate_qty(
+    signal: Signal,
+    snapshot: PortfolioSnapshot,
+    max_position_pct: float,
+    confidence: float = 100.0,
+) -> int:
     """
-    Calculate how many whole shares to buy/sell based on available equity
-    and the configured max_position_pct.
+    Calculate how many whole shares to buy/sell based on available equity,
+    the configured max_position_pct, and the signal's confidence score.
+
+    Position size is scaled linearly by confidence so a 60% confident signal
+    allocates 60% of the max allowed capital, reducing exposure on weak signals.
 
     Returns 0 if price data is unavailable or the resulting qty would be < 1.
     """
@@ -45,7 +53,9 @@ def calculate_qty(signal: Signal, snapshot: PortfolioSnapshot, max_position_pct:
         return 0
 
     equity = float(snapshot.equity)
-    max_value = equity * (max_position_pct / 100)
+    # Scale the allocation by confidence (clamped to [0, 1]).
+    confidence_scalar = min(max(confidence / 100.0, 0.0), 1.0)
+    max_value = equity * (max_position_pct / 100) * confidence_scalar
 
     # Account for any existing position value.
     try:
@@ -59,14 +69,21 @@ def calculate_qty(signal: Signal, snapshot: PortfolioSnapshot, max_position_pct:
     return qty
 
 
-def execute_signal(signal: Signal, snapshot: PortfolioSnapshot, max_position_pct: float) -> Order:
+def execute_signal(
+    signal: Signal,
+    snapshot: PortfolioSnapshot,
+    max_position_pct: float,
+    confidence: float = 100.0,
+) -> Order:
     """
     Submit a market order for an approved signal.
 
     Records the Order regardless of broker outcome (status will reflect the result).
     Marks signal.acted_on = True on success.
+    Order is left PENDING after submission; actual fill confirmation comes
+    asynchronously from the broker (via order status polling or webhooks).
     """
-    qty = calculate_qty(signal, snapshot, max_position_pct)
+    qty = calculate_qty(signal, snapshot, max_position_pct, confidence)
 
     if qty < 1:
         order = Order.objects.create(
@@ -100,8 +117,10 @@ def execute_signal(signal: Signal, snapshot: PortfolioSnapshot, max_position_pct
             )
         )
         order_record.broker_order_id = str(broker_order.id)
-        order_record.status = Order.FILLED
-        order_record.save(update_fields=['broker_order_id', 'status', 'updated_at'])
+        # Leave as PENDING: market orders fill asynchronously at execution.
+        # A separate polling task or broker webhook should update to FILLED
+        # and populate filled_price once the order is confirmed.
+        order_record.save(update_fields=['broker_order_id', 'updated_at'])
 
         signal.acted_on = True
         signal.save(update_fields=['acted_on'])

@@ -12,7 +12,7 @@ Requires these env vars (loaded via python-dotenv in settings.py):
 
 import logging
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 from alpaca.data import StockHistoricalDataClient
@@ -24,6 +24,7 @@ from market.models import Bar, Symbol
 logger = logging.getLogger(__name__)
 
 _client: StockHistoricalDataClient | None = None
+_calendar_client = None  # TradingClient; created lazily for calendar lookups
 
 
 def _get_client() -> StockHistoricalDataClient:
@@ -33,6 +34,38 @@ def _get_client() -> StockHistoricalDataClient:
         secret_key = os.environ['ALPACA_SECRET_KEY']
         _client = StockHistoricalDataClient(api_key, secret_key)
     return _client
+
+
+def get_last_trading_day() -> date:
+    """
+    Return the most recent completed trading day using Alpaca's market
+    calendar API. Falls back to yesterday if the API call fails so that
+    the caller always gets a usable date.
+    """
+    global _calendar_client
+    try:
+        from alpaca.trading import TradingClient
+        from alpaca.trading.requests import GetCalendarRequest
+        if _calendar_client is None:
+            _calendar_client = TradingClient(
+                os.environ['ALPACA_API_KEY'],
+                os.environ['ALPACA_SECRET_KEY'],
+                paper=os.environ.get('ALPACA_PAPER', 'True').lower() == 'true',
+            )
+        today = date.today()
+        # Fetch up to the day before today so we only get completed sessions.
+        start = today - timedelta(days=7)
+        end = today - timedelta(days=1)
+        calendar = _calendar_client.get_calendar(
+            GetCalendarRequest(start=str(start), end=str(end))
+        )
+        if calendar:
+            return calendar[-1].date
+    except Exception:
+        logger.exception(
+            'Failed to fetch Alpaca calendar; falling back to yesterday'
+        )
+    return date.today() - timedelta(days=1)
 
 
 def sync_daily_bars(ticker: str, start: date, end: date | None = None) -> int:
@@ -82,6 +115,56 @@ def sync_daily_bars(ticker: str, start: date, end: date | None = None) -> int:
             count += 1
 
     logger.info('Synced %d new bars for %s', count, ticker)
+    return count
+
+
+def sync_hourly_bars(ticker: str, start: date, end: date | None = None) -> int:
+    """
+    Download hourly bars for *ticker* from Alpaca and upsert into the DB.
+
+    Typically called during market hours to keep intraday context fresh.
+    Returns the number of bars inserted/updated.
+    """
+    end = end or date.today()
+    client = _get_client()
+
+    request = StockBarsRequest(
+        symbol_or_symbols=ticker,
+        timeframe=TimeFrame.Hour,
+        start=datetime(start.year, start.month, start.day, tzinfo=timezone.utc),
+        end=datetime(end.year, end.month, end.day, 23, 59, tzinfo=timezone.utc),
+    )
+
+    bar_set = client.get_stock_bars(request)
+    bars = bar_set.df
+
+    if bars.empty:
+        return 0
+
+    if isinstance(bars.index, pd.MultiIndex):
+        bars = bars.xs(ticker, level='symbol')
+
+    symbol_obj, _ = Symbol.objects.get_or_create(ticker=ticker)
+    count = 0
+
+    for ts, row in bars.iterrows():
+        _, created = Bar.objects.update_or_create(
+            symbol=symbol_obj,
+            timestamp=ts.to_pydatetime(),
+            timeframe=Bar.TIMEFRAME_1H,
+            defaults={
+                'open': float(row['open']),
+                'high': float(row['high']),
+                'low': float(row['low']),
+                'close': float(row['close']),
+                'volume': int(row['volume']),
+            },
+        )
+        if created:
+            count += 1
+
+    if count:
+        logger.info('Synced %d new hourly bars for %s', count, ticker)
     return count
 
 

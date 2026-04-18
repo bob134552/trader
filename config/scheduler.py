@@ -56,7 +56,7 @@ def start():
 
     from django_apscheduler import util as dj_util
 
-    from market.tasks import sync_bars, sync_news_sentiment
+    from market.tasks import sync_bars, sync_hourly_bars, sync_news_sentiment
     from orders.tasks import sync_positions_and_snapshot
     from strategy.tasks import generate_and_route_signals, retrain_model
 
@@ -95,6 +95,16 @@ def start():
         id='sync_positions_and_snapshot',
         replace_existing=True,
         misfire_grace_time=60,
+    )
+
+    scheduler.add_job(
+        sync_hourly_bars,
+        CronTrigger(
+            day_of_week='mon-fri', hour='9-15', minute='*/30', timezone=NY_TZ
+        ),
+        id='sync_hourly_bars',
+        replace_existing=True,
+        misfire_grace_time=300,
     )
 
     scheduler.add_job(

@@ -12,13 +12,65 @@ from market.models import Symbol
 
 logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# Sentiment scoring helpers
+# ---------------------------------------------------------------------------
+_finbert_pipeline = None
+
+
+def _get_finbert():
+    """
+    Lazy-load the FinBERT text-classification pipeline.
+    Returns None and falls back to VADER if transformers is not installed
+    or if the model download fails.
+    """
+    global _finbert_pipeline
+    if _finbert_pipeline is not None:
+        return _finbert_pipeline
+    try:
+        from transformers import pipeline
+        logger.info('Loading FinBERT pipeline (ProsusAI/finbert)...')
+        _finbert_pipeline = pipeline(
+            'text-classification',
+            model='ProsusAI/finbert',
+            top_k=None,
+            device=-1,  # CPU
+        )
+        logger.info('FinBERT pipeline loaded successfully')
+    except (ImportError, Exception) as exc:
+        logger.info(
+            'FinBERT unavailable (%s); VADER will be used for sentiment',
+            exc,
+        )
+    return _finbert_pipeline
+
+
+def _score_text(text: str, finbert, sia) -> float:
+    """
+    Score *text* using FinBERT if available, VADER otherwise.
+    Returns a compound score in [-1.0, +1.0].
+    """
+    if finbert is not None:
+        try:
+            results = finbert(text[:512])
+            # pipeline(..., top_k=None) returns [[{label, score}, ...]]
+            if results and isinstance(results[0], list):
+                results = results[0]
+            scores = {r['label'].lower(): r['score'] for r in results}
+            return scores.get('positive', 0.0) - scores.get('negative', 0.0)
+        except Exception:
+            pass  # fall through to VADER on any inference error
+    return sia.polarity_scores(text)['compound']
+
 
 def sync_bars():
     """
-    Sync yesterday's daily bar for every active symbol.
+    Sync the last trading day's daily bar for every active symbol.
+    Uses the Alpaca market calendar to find the correct date so that
+    running on Monday fetches Friday's bar rather than Sunday's.
     If the StrategyConfig watchlist is non-empty, only sync those symbols.
     """
-    from market.services.alpaca import sync_daily_bars
+    from market.services.alpaca import get_last_trading_day, sync_daily_bars
     from strategy.risk import get_active_config
 
     try:
@@ -35,13 +87,51 @@ def sync_bars():
         logger.info('No active symbols to sync')
         return
 
-    yesterday = date.today() - timedelta(days=1)
+    last_trading_day = get_last_trading_day()
+    logger.info('Syncing bars for %s', last_trading_day)
 
     for ticker in tickers:
         try:
-            sync_daily_bars(ticker, start=yesterday, end=yesterday)
+            sync_daily_bars(ticker, start=last_trading_day, end=last_trading_day)
         except Exception:
             logger.exception('Failed to sync bars for %s', ticker)
+
+
+def sync_hourly_bars():
+    """
+    Sync today's hourly bars for every active / watchlisted symbol.
+    Runs every 30 minutes during market hours so the DB always holds
+    fresh intraday context for signal generation and dashboards.
+    """
+    from market.services.alpaca import sync_hourly_bars as _sync_hourly
+    from strategy.risk import get_active_config
+
+    try:
+        config = get_active_config()
+        if config.watchlist:
+            tickers = list(
+                Symbol.objects
+                .filter(ticker__in=config.watchlist, active=True)
+                .values_list('ticker', flat=True)
+            )
+        else:
+            tickers = list(
+                Symbol.objects.filter(active=True)
+                .values_list('ticker', flat=True)
+            )
+    except OperationalError:
+        logger.warning('DB not ready; skipping sync_hourly_bars')
+        return
+
+    if not tickers:
+        return
+
+    today = date.today()
+    for ticker in tickers:
+        try:
+            _sync_hourly(ticker, start=today, end=today)
+        except Exception:
+            logger.exception('Failed to sync hourly bars for %s', ticker)
 
 
 def sync_news_sentiment():
@@ -80,6 +170,7 @@ def sync_news_sentiment():
     secret_key = os.environ.get('ALPACA_SECRET_KEY', '')
     news_client = NewsClient(api_key, secret_key)
     sia = SentimentIntensityAnalyzer()
+    finbert = _get_finbert()
     today = date.today()
 
     # Collect unique articles across all chunks keyed by Alpaca article ID.
@@ -104,7 +195,7 @@ def sync_news_sentiment():
         scores: dict[str, list[float]] = defaultdict(list)
         for article in articles:
             text = f"{article.headline}. {article.summary or ''}".strip()
-            compound = sia.polarity_scores(text)['compound']
+            compound = _score_text(text, finbert, sia)
             for symbol in (article.symbols or []):
                 if symbol in chunk_set:
                     scores[symbol].append(compound)

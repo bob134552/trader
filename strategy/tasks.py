@@ -13,21 +13,22 @@ logger = logging.getLogger(__name__)
 MIN_BARS_REQUIRED = 60
 
 
-def _prescreen(tickers: list[str]) -> list[str]:
+def _prescreen(tickers: list[str]) -> tuple[list[str], dict]:
     """
     Quick momentum pre-screen: keep only symbols whose 20-day return is positive
     and whose recent volume is above its 20-day average.
 
-    This reduces the candidate list before running the heavier ML inference step.
-    Returns the filtered list; if a symbol has insufficient data it is kept
-    (let the model decide).
+    Returns (passed_tickers, bar_cache) where bar_cache maps ticker -> DataFrame.
+    Returning the cache here avoids a second DB round-trip in the main signal loop.
     """
     from market.services.alpaca import bars_as_dataframe
 
     passed = []
+    bar_cache: dict = {}
     for ticker in tickers:
         try:
             df = bars_as_dataframe(ticker)
+            bar_cache[ticker] = df
             if len(df) < MIN_BARS_REQUIRED:
                 passed.append(ticker)  # not enough history yet — keep for now
                 continue
@@ -46,7 +47,7 @@ def _prescreen(tickers: list[str]) -> list[str]:
             passed.append(ticker)  # keep on error so we don't silently drop symbols
 
     logger.info('Pre-screen: %d / %d symbols passed', len(passed), len(tickers))
-    return passed
+    return passed, bar_cache
 
 
 def _get_today_sentiment(ticker: str) -> float | None:
@@ -78,7 +79,7 @@ def generate_and_route_signals():
     from market.services.alpaca import bars_as_dataframe
     from orders.executor import execute_signal
     from orders.models import Order, PortfolioSnapshot
-    from strategy.agent import predict
+    from strategy.agent import load_model, predict
     from strategy.models import Signal
     from strategy.risk import RiskEngine, get_active_config
 
@@ -105,18 +106,21 @@ def generate_and_route_signals():
         return
 
     logger.info('Candidate symbols before pre-screen: %d', len(tickers))
-    tickers = _prescreen(tickers)
+    tickers, bar_cache = _prescreen(tickers)
+
+    # Load model once — avoids a pickle.load() disk read on every ticker.
+    model = load_model()
 
     risk_engine = RiskEngine(config)
 
     for ticker in tickers:
         try:
-            df = bars_as_dataframe(ticker)
-            if df.empty or len(df) < MIN_BARS_REQUIRED:
+            df = bar_cache.get(ticker) or bars_as_dataframe(ticker)
+            if df is None or df.empty or len(df) < MIN_BARS_REQUIRED:
                 logger.info('Insufficient bars for %s; skipping', ticker)
                 continue
 
-            result = predict(df)
+            result = predict(df, model=model)
 
             # --- News sentiment gate ---
             # If today's sentiment is strongly negative and the model says LONG,
@@ -162,7 +166,7 @@ def generate_and_route_signals():
                 )
                 continue
 
-            execute_signal(signal, snapshot, float(config.max_position_pct))
+            execute_signal(signal, snapshot, float(config.max_position_pct), signal.confidence)
 
         except Exception:
             logger.exception('Error processing signal for %s', ticker)

@@ -48,8 +48,9 @@ def _load_feedback_rows() -> pd.DataFrame:
             continue
         is_long = record['direction'] == Signal.LONG
         is_win = record['outcome'] == Signal.WIN
-        # label=1 means price went up; derive from direction + outcome.
-        label = int(is_long == is_win)
+        # Map to 3-class labels: 2=LONG (price up), 0=SHORT (price down).
+        # Live trades have binary outcomes only; HOLD (1) is never generated here.
+        label = 2 if (is_long == is_win) else 0
         row = {col: features[col] for col in FEATURE_COLS}
         row['label'] = label
         rows.append(row)
@@ -78,8 +79,8 @@ class Command(BaseCommand):
         parser.add_argument(
             '--rounds',
             type=int,
-            default=300,
-            help='LightGBM boosting rounds (default: 300)',
+            default=500,
+            help='LightGBM max boosting rounds — early stopping will reduce this (default: 500)',
         )
 
     def handle(self, *args, **options):
@@ -117,7 +118,11 @@ class Command(BaseCommand):
             # Compute indicators per-symbol so rolling windows never cross
             # symbol boundaries when we later concatenate.
             df = add_indicators(df)
-            df['label'] = (df['close'].shift(-1) / df['close'] - 1 > LABEL_THRESHOLD).astype(int)
+            # Three-class label: 2=LONG, 1=HOLD (dead-zone), 0=SHORT
+            future_return = df['close'].shift(-1) / df['close'] - 1
+            df['label'] = 1  # HOLD by default
+            df.loc[future_return > LABEL_THRESHOLD, 'label'] = 2
+            df.loc[future_return < -LABEL_THRESHOLD, 'label'] = 0
             df = df.dropna(subset=FEATURE_COLS + ['label'])
             if len(df) < MIN_BARS:
                 self.stdout.write(self.style.WARNING(f'only {len(df)} usable bars, skipping'))

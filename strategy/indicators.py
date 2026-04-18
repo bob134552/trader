@@ -18,13 +18,17 @@ FEATURE_COLS = [
     'MACDh_12_26_9',
     'MACDs_12_26_9',
     'BBL_20_2.0',
-    'BBM_20_2.0',
     'BBU_20_2.0',
     'BBB_20_2.0',
     'BBP_20_2.0',
     'volume_ratio',
     'return_1d',
     'return_5d',
+    'atr_14_pct',
+    'overnight_gap',
+    'hl_ratio',
+    'day_of_week',
+    'return_1d_vol_adj',
 ]
 
 # Minimum bars needed before any indicator is valid (SMA_50 is the slowest).
@@ -56,15 +60,28 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
     bb = ta.bbands(close, length=20, std=2)
     if bb is not None and not bb.empty:
-        bb.columns = ['BBL_20_2.0', 'BBM_20_2.0', 'BBU_20_2.0', 'BBB_20_2.0', 'BBP_20_2.0']
-        df = pd.concat([df, bb], axis=1)
+        bb.columns = [
+            'BBL_20_2.0', 'BBM_20_2.0',
+            'BBU_20_2.0', 'BBB_20_2.0', 'BBP_20_2.0',
+        ]
+        # BBM is SMA_20 by definition — exclude to avoid a redundant feature.
+        keep = ['BBL_20_2.0', 'BBU_20_2.0', 'BBB_20_2.0', 'BBP_20_2.0']
+        df = pd.concat([df, bb[keep]], axis=1)
     else:
-        for col in ['BBL_20_2.0', 'BBM_20_2.0', 'BBU_20_2.0', 'BBB_20_2.0', 'BBP_20_2.0']:
+        for col in ['BBL_20_2.0', 'BBU_20_2.0', 'BBB_20_2.0', 'BBP_20_2.0']:
             df[col] = float('nan')
 
     df['volume_ratio'] = df['volume'] / df['volume'].rolling(20).mean()
     df['return_1d'] = close.pct_change(1)
     df['return_5d'] = close.pct_change(5)
+
+    atr = ta.atr(df['high'], df['low'], close, length=14)
+    df['atr_14_pct'] = atr / close
+    df['overnight_gap'] = df['open'] / close.shift(1) - 1
+    df['hl_ratio'] = (df['high'] - df['low']) / close
+    df['day_of_week'] = df.index.dayofweek.astype(float)
+    rolling_std = df['return_1d'].rolling(20).std().replace(0, float('nan'))
+    df['return_1d_vol_adj'] = df['return_1d'] / rolling_std
 
     return df
 

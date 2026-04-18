@@ -45,7 +45,9 @@ def _train_fn(symbol, train_data, test_data):
 
     df = add_indicators(df)
     future_return = df['close'].shift(-1) / df['close'] - 1
-    df['label'] = (future_return > 0.005).astype(int)
+    df['label'] = 1  # HOLD by default
+    df.loc[future_return > 0.005, 'label'] = 2   # LONG
+    df.loc[future_return < -0.005, 'label'] = 0  # SHORT
     df = df.dropna(subset=FEATURE_COLS + ['label'])
 
     if len(df) < 50:
@@ -56,13 +58,15 @@ def _train_fn(symbol, train_data, test_data):
 
     dataset = lgb.Dataset(X, label=y, feature_name=FEATURE_COLS)
     params = {
-        'objective': 'binary',
-        'metric': 'binary_logloss',
+        'objective': 'multiclass',
+        'num_class': 3,
+        'metric': 'multi_logloss',
         'num_leaves': 31,
         'learning_rate': 0.05,
         'feature_fraction': 0.8,
         'bagging_fraction': 0.8,
         'bagging_freq': 5,
+        'is_unbalance': True,
         'verbose': -1,
     }
     return lgb.train(params, dataset, num_boost_round=200)
@@ -99,11 +103,15 @@ def _signal_fn(ctx):
         return
 
     X = latest.to_numpy(dtype=np.float32).reshape(1, -1)
-    prob = float(model.predict(X)[0])
+    # model.predict returns shape (1, 3): [P(SHORT), P(HOLD), P(LONG)]
+    probs = model.predict(X)[0]
+    if not hasattr(probs, '__len__') or len(probs) != 3:
+        return
+    p_short, p_long = float(probs[0]), float(probs[2])
 
-    if prob >= 0.55 and not ctx.long_pos():
+    if p_long >= 0.45 and not ctx.long_pos():
         ctx.buy_shares = 10
-    elif prob <= 0.45 and ctx.long_pos():
+    elif p_short >= 0.45 and ctx.long_pos():
         ctx.sell_shares = ctx.long_pos().shares
 
 

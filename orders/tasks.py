@@ -35,6 +35,9 @@ def sync_positions_and_snapshot():
         account = client.get_account()
         positions = client.get_all_positions()
 
+        # Update fill status for any pending orders before we check outcomes.
+        _poll_pending_orders(client)
+
         # Remove positions that are no longer open.
         open_symbols = {p.symbol for p in positions}
         try:
@@ -73,6 +76,167 @@ def sync_positions_and_snapshot():
 
     except Exception:
         logger.exception('Failed to sync positions from Alpaca')
+
+
+def _poll_pending_orders(client) -> None:
+    """
+    Check every PENDING order that has a broker_order_id against Alpaca.
+    Updates Order.status and Order.filled_price for any that have since
+    filled, been cancelled, or been rejected by the broker.
+
+    For newly filled entry orders (those linked to a Signal), also submits
+    a broker-side trailing stop at the configured stop_loss_pct so the
+    position is protected even if the server goes down.
+    """
+    from orders.models import Order
+
+    pending_qs = list(
+        Order.objects
+        .filter(status=Order.PENDING)
+        .exclude(broker_order_id='')
+    )
+    if not pending_qs:
+        return
+
+    try:
+        from strategy.risk import get_active_config
+        stop_loss_pct = float(get_active_config().stop_loss_pct)
+    except Exception:
+        stop_loss_pct = 2.0
+
+    for order_record in pending_qs:
+        try:
+            broker_order = client.get_order_by_id(
+                order_record.broker_order_id
+            )
+        except Exception:
+            logger.warning(
+                'Could not fetch order %s from Alpaca',
+                order_record.broker_order_id,
+            )
+            continue
+
+        broker_status = (
+            broker_order.status.value
+            if hasattr(broker_order.status, 'value')
+            else str(broker_order.status)
+        )
+
+        if broker_status in ('filled', 'partially_filled'):
+            filled_price = (
+                float(broker_order.filled_avg_price)
+                if broker_order.filled_avg_price
+                else None
+            )
+            order_record.status = Order.FILLED
+            order_record.filled_price = filled_price
+            order_record.save(
+                update_fields=['status', 'filled_price', 'updated_at']
+            )
+            logger.info(
+                'Order %s for %s filled at %s',
+                order_record.broker_order_id,
+                order_record.symbol,
+                filled_price,
+            )
+
+            # Submit a trailing stop for entry orders only.
+            # Entry orders are linked to a Signal; stop orders we create
+            # have signal=None so they are never re-processed here.
+            if (
+                stop_loss_pct > 0
+                and filled_price is not None
+                and order_record.signal_id is not None
+            ):
+                _submit_trailing_stop(
+                    client=client,
+                    order_record=order_record,
+                    filled_qty=float(
+                        broker_order.filled_qty or 0
+                    ),
+                    trail_percent=stop_loss_pct,
+                )
+
+        elif broker_status in ('canceled', 'expired'):
+            order_record.status = Order.CANCELLED
+            order_record.save(update_fields=['status', 'updated_at'])
+            logger.info(
+                'Order %s for %s %s',
+                order_record.broker_order_id,
+                order_record.symbol,
+                broker_status,
+            )
+
+        elif broker_status == 'rejected':
+            order_record.status = Order.REJECTED
+            order_record.save(update_fields=['status', 'updated_at'])
+            logger.info(
+                'Order %s for %s rejected by broker',
+                order_record.broker_order_id,
+                order_record.symbol,
+            )
+
+
+def _submit_trailing_stop(
+    client,
+    order_record,
+    filled_qty: float,
+    trail_percent: float,
+) -> None:
+    """
+    Submit a broker-side trailing stop order for a newly filled entry.
+
+    The stop is on the opposite side: SELL to protect a LONG, BUY to
+    protect a SHORT. Uses GTC so it persists until triggered or cancelled.
+
+    The resulting Order record has signal=None so _poll_pending_orders
+    will not attempt to attach a second trailing stop when it eventually
+    fills or is cancelled.
+    """
+    from alpaca.trading.enums import OrderSide as AlpacaSide, TimeInForce
+    from alpaca.trading.requests import TrailingStopOrderRequest
+
+    from orders.models import Order
+
+    exit_side = (
+        AlpacaSide.SELL
+        if order_record.side == Order.BUY
+        else AlpacaSide.BUY
+    )
+    qty = max(int(filled_qty), 1)
+
+    try:
+        broker_stop = client.submit_order(
+            TrailingStopOrderRequest(
+                symbol=order_record.symbol,
+                qty=qty,
+                side=exit_side,
+                time_in_force=TimeInForce.GTC,
+                trail_percent=trail_percent,
+            )
+        )
+        Order.objects.create(
+            signal=None,
+            symbol=order_record.symbol,
+            side=(
+                Order.SELL
+                if exit_side == AlpacaSide.SELL
+                else Order.BUY
+            ),
+            qty=qty,
+            status=Order.PENDING,
+            broker_order_id=str(broker_stop.id),
+            blocked_reason=f'Trailing stop {trail_percent:.1f}%',
+        )
+        logger.info(
+            'Trailing stop submitted for %s: %.1f%% trail (id: %s)',
+            order_record.symbol, trail_percent, broker_stop.id,
+        )
+    except Exception:
+        logger.exception(
+            'Failed to submit trailing stop for %s',
+            order_record.symbol,
+        )
 
 
 def _record_signal_outcomes(closed_symbols: list[str]) -> None:
