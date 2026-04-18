@@ -58,14 +58,30 @@ def signals(request):
 
 
 _WATCHLIST_PRESETS = [
-    {'label': 'Mega-cap Tech',  'tickers': 'AAPL, MSFT, GOOGL, AMZN, NVDA, META, TSLA'},
-    {'label': 'Semiconductors', 'tickers': 'NVDA, AMD, INTC, QCOM, AVGO, MU, AMAT, LRCX'},
-    {'label': 'Finance',        'tickers': 'JPM, BAC, GS, MS, WFC, C, BLK, AXP'},
-    {'label': 'Healthcare',     'tickers': 'JNJ, UNH, PFE, ABBV, MRK, LLY, BMY, AMGN'},
-    {'label': 'Energy',         'tickers': 'XOM, CVX, COP, SLB, OXY, MPC, PSX, VLO'},
-    {'label': 'Consumer',       'tickers': 'WMT, COST, TGT, HD, LOW, NKE, SBUX, MCD'},
-    {'label': 'Broad ETFs',     'tickers': 'SPY, QQQ, IWM, DIA, VTI'},
-    {'label': 'Sector ETFs',    'tickers': 'XLK, XLF, XLE, XLV, XLY, XLP, XLI, XLB, XLRE, XLU'},
+    # --- Equities by sector ---
+    {'label': 'Mega-cap Tech',   'tickers': 'AAPL, MSFT, GOOGL, AMZN, NVDA, META, TSLA',          'group': 'Equities'},
+    {'label': 'Semiconductors',  'tickers': 'NVDA, AMD, INTC, QCOM, AVGO, MU, AMAT, LRCX',        'group': 'Equities'},
+    {'label': 'Finance',         'tickers': 'JPM, BAC, GS, MS, WFC, C, BLK, AXP',                 'group': 'Equities'},
+    {'label': 'Healthcare',      'tickers': 'JNJ, UNH, PFE, ABBV, MRK, LLY, BMY, AMGN',          'group': 'Equities'},
+    {'label': 'Energy',          'tickers': 'XOM, CVX, COP, SLB, OXY, MPC, PSX, VLO',            'group': 'Equities'},
+    {'label': 'Consumer',        'tickers': 'WMT, COST, TGT, HD, LOW, NKE, SBUX, MCD',           'group': 'Equities'},
+    {'label': 'Industrials',     'tickers': 'CAT, DE, HON, GE, RTX, LMT, BA, UPS',               'group': 'Equities'},
+    {'label': 'Real Estate',     'tickers': 'AMT, PLD, EQIX, SPG, PSA, O, DLR, WELL',            'group': 'Equities'},
+    # --- ETFs ---
+    {'label': 'Broad Market',    'tickers': 'SPY, QQQ, IWM, DIA, VTI',                           'group': 'ETFs'},
+    {'label': 'Sector ETFs',     'tickers': 'XLK, XLF, XLE, XLV, XLY, XLP, XLI, XLB, XLRE, XLU', 'group': 'ETFs'},
+    {'label': 'High Return',     'tickers': 'TQQQ, UPRO, SOXL, LABU, NAIL, FNGU',               'group': 'ETFs'},
+    {'label': 'Dividend/Income', 'tickers': 'VYM, SCHD, HDV, DVY, JEPI, JEPQ, DIVO',            'group': 'ETFs'},
+    {'label': 'International',   'tickers': 'EFA, EEM, VEA, VWO, IEFA, ACWI, EWJ, FXI',         'group': 'ETFs'},
+    {'label': 'Bonds',           'tickers': 'TLT, IEF, SHY, BND, AGG, HYG, LQD',               'group': 'ETFs'},
+    {'label': 'Commodities',     'tickers': 'GLD, SLV, USO, UNG, PDBC, DBC, CORN',              'group': 'ETFs'},
+    {'label': 'Volatility',      'tickers': 'UVXY, SVXY, VXX',                                  'group': 'ETFs'},
+    # --- Themes ---
+    {'label': 'AI & Cloud',      'tickers': 'NVDA, MSFT, GOOGL, AMD, SMCI, ARM, PLTR, AI',      'group': 'Themes'},
+    {'label': 'EV & Clean Energy','tickers': 'TSLA, RIVN, NIO, LCID, ENPH, FSLR, NEE, CEG',    'group': 'Themes'},
+    {'label': 'Biotech',         'tickers': 'MRNA, BNTX, REGN, VRTX, GILD, BIIB, INCY, SRPT', 'group': 'Themes'},
+    {'label': 'Crypto-adjacent', 'tickers': 'COIN, MSTR, RIOT, MARA, CLSK, BTBT',              'group': 'Themes'},
+    {'label': 'Defence',         'tickers': 'LMT, RTX, NOC, GD, HII, LDOS, BAH',              'group': 'Themes'},
 ]
 
 

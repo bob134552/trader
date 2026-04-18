@@ -46,23 +46,31 @@
     <h2 class="text-sm font-medium text-zinc-300 mb-3">Universe</h2>
 
     <!-- Preset groups -->
-    <div class="mb-3 space-y-2">
+    <div class="mb-3 space-y-3">
       <p class="text-xs text-zinc-500">Quick add a preset group:</p>
-      <div class="flex flex-wrap gap-2" id="preset-groups">
-        {% for group in watchlist_presets %}
-        <button type="button"
-                data-tickers="{{ group.tickers }}"
-                onclick="addPreset(this)"
-                class="text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 hover:border-zinc-500 px-3 py-1 text-zinc-300 transition-colors">
-          {{ group.label }}
-        </button>
-        {% endfor %}
-        <button type="button"
-                onclick="clearWatchlist()"
-                class="text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-red-900/50 hover:border-red-800 hover:text-red-400 px-3 py-1 text-zinc-500 transition-colors ml-2">
-          Clear
-        </button>
+
+      {% regroup watchlist_presets by group as preset_groups %}
+      {% for category in preset_groups %}
+      <div>
+        <p class="text-xs text-zinc-600 mb-1.5">{{ category.grouper }}</p>
+        <div class="flex flex-wrap gap-2">
+          {% for preset in category.list %}
+          <button type="button"
+                  data-tickers="{{ preset.tickers }}"
+                  onclick="addPreset(this)"
+                  class="text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 hover:border-zinc-500 px-3 py-1 text-zinc-300 transition-colors">
+            {{ preset.label }}
+          </button>
+          {% endfor %}
+        </div>
       </div>
+      {% endfor %}
+
+      <button type="button"
+              onclick="clearWatchlist()"
+              class="text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-red-900/50 hover:border-red-800 hover:text-red-400 px-3 py-1 text-zinc-500 transition-colors">
+        Clear all
+      </button>
     </div>
 
     <label class="block text-xs text-zinc-400 mb-1">{{ form.watchlist_text.label }}</label>
@@ -85,7 +93,39 @@
 
   <!-- Risk limits -->
   <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5">
-    <h2 class="text-sm font-medium text-zinc-300 mb-4">Risk Limits</h2>
+    <h2 class="text-sm font-medium text-zinc-300 mb-3">Risk Limits</h2>
+
+    <!-- Risk profile presets -->
+    <div class="mb-4 space-y-2">
+      <p class="text-xs text-zinc-500">Load a risk profile:</p>
+      <div class="flex flex-wrap gap-2">
+        <button type="button"
+                onclick="applyRiskPreset(5, 1, 1.5, 65)"
+                class="text-xs rounded border border-emerald-800 bg-emerald-950/40 hover:bg-emerald-900/50 hover:border-emerald-600 px-3 py-1 text-emerald-400 transition-colors">
+          Conservative
+        </button>
+        <button type="button"
+                onclick="applyRiskPreset(10, 2, 2, 60)"
+                class="text-xs rounded border border-yellow-800 bg-yellow-950/40 hover:bg-yellow-900/50 hover:border-yellow-600 px-3 py-1 text-yellow-400 transition-colors">
+          Medium
+        </button>
+        <button type="button"
+                onclick="applyRiskPreset(20, 5, 3, 55)"
+                class="text-xs rounded border border-red-800 bg-red-950/40 hover:bg-red-900/50 hover:border-red-600 px-3 py-1 text-red-400 transition-colors">
+          Aggressive
+        </button>
+      </div>
+    </div>
+
+    <script>
+    function applyRiskPreset(maxPos, dailyLoss, stopLoss, minConf) {
+      document.querySelector('[name="max_position_pct"]').value = maxPos;
+      document.querySelector('[name="daily_loss_cap_pct"]').value = dailyLoss;
+      document.querySelector('[name="stop_loss_pct"]').value = stopLoss;
+      document.querySelector('[name="min_confidence"]').value = minConf;
+    }
+    </script>
+
     <div class="grid grid-cols-2 gap-4">
       <div>
         <label class="block text-xs text-zinc-400 mb-1">{{ form.max_position_pct.label }}</label>
