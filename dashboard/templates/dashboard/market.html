@@ -22,7 +22,7 @@
       {% for sym in symbols %}
       <a href="?symbol={{ sym }}"
          data-sym="{{ sym }}"
-         onclick="selectSymbol('{{ sym }}'); return false;"
+         onclick="event.preventDefault(); selectSymbol('{{ sym }}');"
          class="symbol-item block rounded px-3 py-1.5 text-sm transition-colors
            {% if sym == selected %}bg-indigo-600 text-white font-medium active-sym
            {% else %}text-zinc-400 hover:bg-zinc-800 hover:text-white{% endif %}">
@@ -75,10 +75,9 @@
 // Snapshot URL template — swap __SYMBOL__ at runtime.
 const snapshotUrlTemplate = "{% url 'dashboard:htmx_stock_snapshot' '__SYMBOL__' %}";
 
-let tvWidget = new TradingView.widget({
+const TV_CONFIG = {
   container_id: "tv-advanced-chart",
   autosize: true,
-  symbol: "{{ tv_symbol }}",
   interval: "D",
   timezone: "America/New_York",
   theme: "dark",
@@ -92,29 +91,25 @@ let tvWidget = new TradingView.widget({
   allow_symbol_change: false,
   studies: ["RSI@tv-basicstudies", "MACD@tv-basicstudies"],
   show_popup_button: false,
-});
+};
+
+function createTVWidget(sym) {
+  document.getElementById('tv-advanced-chart').innerHTML = '';
+  new TradingView.widget(Object.assign({}, TV_CONFIG, { symbol: sym }));
+}
+
+createTVWidget("{{ tv_symbol }}");
 
 function selectSymbol(sym) {
   // 1. Update the heading.
   document.getElementById('current-symbol-heading').textContent = sym;
 
-  // 2. Switch the TradingView chart symbol (no reload).
-  try {
-    tvWidget.activeChart().setSymbol(sym);
-  } catch (e) {
-    // Widget not ready yet — wait for it then set the symbol.
-    tvWidget.onChartReady(function () {
-      tvWidget.activeChart().setSymbol(sym);
-    });
-  }
+  // 2. Recreate the TradingView widget with the new symbol.
+  createTVWidget(sym);
 
   // 3. Swap metrics cards via HTMX.
-  const metricsEl = document.getElementById('stock-metrics');
   const newUrl = snapshotUrlTemplate.replace('__SYMBOL__', sym);
-  metricsEl.setAttribute('hx-get', newUrl);
-  // Update auto-refresh trigger to carry the new symbol.
-  htmx.process(metricsEl);
-  htmx.trigger(metricsEl, 'load');
+  htmx.ajax('GET', newUrl, { target: '#stock-metrics', swap: 'outerHTML' });
 
   // 4. Highlight active symbol in the sidebar.
   document.querySelectorAll('.symbol-item').forEach(function (el) {
@@ -127,7 +122,17 @@ function selectSymbol(sym) {
 
   // 5. Update the browser URL without a page load.
   history.replaceState(null, '', '?symbol=' + sym);
+
+  // 6. Keep the clicked item visible in the sidebar without jumping.
+  const activeEl = document.querySelector('.symbol-item[data-sym="' + sym + '"]');
+  if (activeEl) activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
+
+// On page load, scroll the pre-selected symbol into view.
+(function () {
+  const active = document.querySelector('.active-sym');
+  if (active) active.scrollIntoView({ block: 'nearest' });
+})();
 
 // Search filter.
 (function () {
