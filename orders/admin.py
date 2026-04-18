@@ -5,8 +5,8 @@ from .models import Order, PortfolioSnapshot, Position
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ('symbol', 'side', 'qty', 'status', 'filled_price', 'blocked_reason', 'created_at')
-    list_filter = ('status', 'side', 'symbol')
+    list_display = ('symbol', 'side', 'qty', 'status', 'filled_price', 'blocked_reason', 'broker_order_id', 'created_at')
+    list_filter = ('status', 'side')
     search_fields = ('symbol', 'broker_order_id')
     ordering = ('-created_at',)
 

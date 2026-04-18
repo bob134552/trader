@@ -12,6 +12,7 @@ class StrategyConfigAdmin(admin.ModelAdmin):
 @admin.register(Signal)
 class SignalAdmin(admin.ModelAdmin):
     list_display = ('symbol', 'direction', 'confidence', 'acted_on', 'blocked_reason', 'created_at')
-    list_filter = ('direction', 'acted_on', 'symbol')
+    list_filter = ('direction', 'acted_on')
     search_fields = ('symbol',)
     ordering = ('-created_at',)
+    readonly_fields = ('features',)
