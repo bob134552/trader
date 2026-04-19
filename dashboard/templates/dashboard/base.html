@@ -43,6 +43,10 @@
          class="text-sm {% if request.resolver_match.url_name == 'signals' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
         Signals
       </a>
+      <a href="{% url 'dashboard:backtests' %}"
+         class="text-sm {% if request.resolver_match.url_name == 'backtests' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
+        Backtests
+      </a>
       <a href="{% url 'dashboard:market' %}"
          class="text-sm {% if request.resolver_match.url_name == 'market' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
         Market

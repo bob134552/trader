@@ -1,0 +1,98 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}Backtests{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-xl font-semibold">Backtest History</h1>
+  <span class="text-xs text-zinc-500">
+    Run: <code class="font-mono">python manage.py run_backtest</code>
+  </span>
+</div>
+
+{% if runs %}
+<div class="bg-zinc-900 rounded-lg border border-zinc-800 overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead>
+      <tr class="border-b border-zinc-800 text-xs text-zinc-500 uppercase tracking-wider">
+        <th class="text-left px-4 py-3">Date</th>
+        <th class="text-left px-4 py-3">Symbols</th>
+        <th class="text-left px-4 py-3">Period</th>
+        <th class="text-right px-4 py-3">Return</th>
+        <th class="text-right px-4 py-3">Sharpe</th>
+        <th class="text-right px-4 py-3">Max DD</th>
+        <th class="text-right px-4 py-3">Win Rate</th>
+        <th class="text-right px-4 py-3">Trades</th>
+        <th class="text-left px-4 py-3">Model</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for run in runs %}
+      <tr class="border-b border-zinc-800/50 hover:bg-zinc-800/40 transition-colors cursor-pointer"
+          onclick="toggleDetail('{{ run.run_id }}')">
+        <td class="px-4 py-3 text-zinc-300 whitespace-nowrap">
+          {{ run.created_at|date:"Y-m-d H:i" }}
+        </td>
+        <td class="px-4 py-3 text-zinc-400 max-w-xs truncate">
+          {{ run.symbols|join:", " }}
+        </td>
+        <td class="px-4 py-3 text-zinc-400 whitespace-nowrap">
+          {{ run.start_date }} — {{ run.end_date }}
+        </td>
+        <td class="px-4 py-3 text-right font-mono font-semibold
+          {% if run.total_return_pct >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
+          {% if run.total_return_pct >= 0 %}+{% endif %}{{ run.total_return_pct|floatformat:2 }}%
+        </td>
+        <td class="px-4 py-3 text-right font-mono text-zinc-300">
+          {{ run.sharpe_ratio|floatformat:2|default:"—" }}
+        </td>
+        <td class="px-4 py-3 text-right font-mono text-zinc-300">
+          {% if run.max_drawdown_pct %}{{ run.max_drawdown_pct|floatformat:2 }}%{% else %}—{% endif %}
+        </td>
+        <td class="px-4 py-3 text-right font-mono
+          {% if run.win_rate_pct %}{% if run.win_rate_pct >= 50 %}text-green-400{% else %}text-red-400{% endif %}{% else %}text-zinc-500{% endif %}">
+          {% if run.win_rate_pct %}{{ run.win_rate_pct|floatformat:1 }}%{% else %}—{% endif %}
+        </td>
+        <td class="px-4 py-3 text-right text-zinc-400">{{ run.total_trades }}</td>
+        <td class="px-4 py-3 font-mono text-xs text-zinc-500 max-w-xs truncate">
+          {{ run.model_version|default:"—" }}
+        </td>
+      </tr>
+      <!-- Expandable metrics detail row -->
+      <tr id="detail-{{ run.run_id }}" class="hidden bg-zinc-800/30">
+        <td colspan="9" class="px-4 py-3">
+          <div class="text-xs text-zinc-400 space-y-1">
+            <p class="font-medium text-zinc-300 mb-2">
+              Full metrics — {{ run.windows }} walk-forward window{{ run.windows|pluralize }}
+              &middot; ${{ run.initial_cash|floatformat:0 }} initial cash
+              &rarr; ${{ run.final_equity|floatformat:2 }}
+            </p>
+            {% if run.metrics_json %}
+            <pre class="overflow-x-auto bg-zinc-900 rounded p-2 text-xs text-zinc-400 max-h-48">{{ run.metrics_json|safe }}</pre>
+            {% else %}
+            <p class="text-zinc-600">No per-window metrics recorded.</p>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<script>
+function toggleDetail(id) {
+  const row = document.getElementById('detail-' + id);
+  if (row) row.classList.toggle('hidden');
+}
+</script>
+
+{% else %}
+<div class="bg-zinc-900 rounded-lg border border-zinc-800 p-12 text-center">
+  <p class="text-zinc-500 mb-4">No backtests run yet.</p>
+  <p class="text-xs text-zinc-600 font-mono">
+    python manage.py run_backtest --symbols AAPL TSLA --windows 3
+  </p>
+</div>
+{% endif %}
+{% endblock %}

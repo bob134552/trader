@@ -28,6 +28,116 @@
   </div>
 </div>
 
+<!-- P&L by Symbol + Model Info row -->
+<div class="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
+
+  <!-- P&L by symbol chart (takes 2/3 width on large screens) -->
+  <div class="lg:col-span-2 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+    <h2 class="text-sm font-medium text-zinc-400 mb-4">Realised P&amp;L by Symbol</h2>
+    {% if pnl_by_symbol_json != '[]' %}
+    <div id="pnl-chart" style="height:220px;"></div>
+    <script>
+    (function() {
+      const data = {{ pnl_by_symbol_json|safe }};
+      if (!data.length) return;
+      const container = document.getElementById('pnl-chart');
+      const chart = LightweightCharts.createChart(container, {
+        layout: { background: { color: '#18181b' }, textColor: '#a1a1aa' },
+        grid: { vertLines: { color: '#27272a' }, horzLines: { color: '#27272a' } },
+        rightPriceScale: { borderColor: '#3f3f46' },
+        timeScale: { visible: false },
+      });
+      const series = chart.addHistogramSeries({
+        color: '#6366f1',
+        priceFormat: { type: 'price', precision: 2 },
+      });
+      series.setData(data.map((d, i) => ({
+        time: i + 1,
+        value: d.pnl,
+        color: d.pnl >= 0 ? '#34d399' : '#f87171',
+        // symbol label rendered as overlay below
+      })));
+      chart.timeScale().fitContent();
+    })();
+    </script>
+    <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400 max-h-20 overflow-y-auto">
+      {% for item in pnl_by_symbol_json|safe %}{% endfor %}
+    </div>
+    <table class="mt-3 w-full text-xs text-zinc-400">
+      <thead><tr class="border-b border-zinc-800">
+        <th class="text-left pb-1">Symbol</th>
+        <th class="text-right pb-1">P&amp;L ($)</th>
+      </tr></thead>
+      <tbody>
+      {% with pnl_data=pnl_by_symbol_json %}
+      {% comment %}rendered via script tag to avoid server-side JSON parse{% endcomment %}
+      {% endwith %}
+      </tbody>
+    </table>
+    <script>
+    (function() {
+      const data = {{ pnl_by_symbol_json|safe }};
+      const tbody = document.querySelector('#pnl-chart').closest('.bg-zinc-900').querySelector('tbody');
+      data.forEach(d => {
+        const tr = document.createElement('tr');
+        tr.className = 'border-b border-zinc-800/50';
+        tr.innerHTML = `<td class="py-1">${d.symbol}</td>
+          <td class="text-right py-1 ${d.pnl >= 0 ? 'text-green-400' : 'text-red-400'}">
+            ${d.pnl >= 0 ? '+' : ''}${d.pnl.toFixed(2)}
+          </td>`;
+        tbody.appendChild(tr);
+      });
+    })();
+    </script>
+    {% else %}
+    <p class="text-sm text-zinc-600">No closed trades with P&amp;L data yet.</p>
+    {% endif %}
+  </div>
+
+  <!-- Model info card -->
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+    <h2 class="text-sm font-medium text-zinc-400 mb-4">Active Model</h2>
+    {% if model_info %}
+    <dl class="space-y-2 text-sm">
+      <div>
+        <dt class="text-xs text-zinc-500">File</dt>
+        <dd class="text-zinc-200 font-mono text-xs break-all">{{ model_info.filename }}</dd>
+      </div>
+      {% if model_info.trained_at %}
+      <div>
+        <dt class="text-xs text-zinc-500">Trained</dt>
+        <dd class="text-zinc-200">{{ model_info.trained_at|slice:":19"|default:"—" }}</dd>
+      </div>
+      {% endif %}
+      {% if model_info.val_loss %}
+      <div>
+        <dt class="text-xs text-zinc-500">Val Loss</dt>
+        <dd class="text-zinc-200 font-mono">{{ model_info.val_loss|floatformat:4 }}</dd>
+      </div>
+      {% endif %}
+      {% if model_info.num_rounds %}
+      <div>
+        <dt class="text-xs text-zinc-500">Rounds</dt>
+        <dd class="text-zinc-200">{{ model_info.num_rounds }}</dd>
+      </div>
+      {% endif %}
+      {% if model_info.num_bars %}
+      <div>
+        <dt class="text-xs text-zinc-500">Training bars</dt>
+        <dd class="text-zinc-200">{{ model_info.num_bars|floatformat:"g" }}</dd>
+      </div>
+      {% endif %}
+    </dl>
+    <a href="{% url 'dashboard:backtests' %}"
+       class="mt-4 inline-block text-xs text-indigo-400 hover:text-indigo-300">
+      View backtest history &rarr;
+    </a>
+    {% else %}
+    <p class="text-sm text-zinc-600">No model trained yet.</p>
+    {% endif %}
+  </div>
+</div>
+
 <!-- Recent News -->
 <div class="mt-8 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
   <div class="flex items-center justify-between mb-4">

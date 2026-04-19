@@ -31,6 +31,7 @@ class RiskEngine:
             (False, reason_str)  if any rule vetoes the signal
         """
         try:
+            self._check_trading_halted()
             self._check_strategy_enabled()
             self._check_auto_trade()
             self._check_hold(signal)
@@ -38,6 +39,7 @@ class RiskEngine:
             self._check_symbol_in_watchlist(signal)
             self._check_daily_loss_cap(snapshot)
             self._check_position_size(signal, snapshot)
+            self._check_max_open_positions()
         except RiskVeto as exc:
             reason = str(exc)
             logger.info('Signal %s %s vetoed: %s', signal.symbol, signal.direction, reason)
@@ -46,6 +48,10 @@ class RiskEngine:
         return True, ''
 
     # --- individual rules ---------------------------------------------------
+
+    def _check_trading_halted(self):
+        if self.config.trading_halted:
+            raise RiskVeto('Trading halted for the day (daily loss cap was reached)')
 
     def _check_strategy_enabled(self):
         if not self.config.enabled:
@@ -83,6 +89,9 @@ class RiskEngine:
         loss_pct = abs(daily_pnl) / equity * 100
         cap_pct = float(self.config.daily_loss_cap_pct)
         if loss_pct >= cap_pct:
+            if not self.config.trading_halted:
+                self.config.trading_halted = True
+                self.config.save(update_fields=['trading_halted'])
             raise RiskVeto(
                 f'Daily loss cap reached: {loss_pct:.2f}% >= {cap_pct:.2f}%'
             )
@@ -103,6 +112,14 @@ class RiskEngine:
                 )
         except Position.DoesNotExist:
             pass  # No existing position: new entry is allowed
+
+    def _check_max_open_positions(self):
+        max_pos = self.config.max_open_positions
+        current = Position.objects.count()
+        if current >= max_pos:
+            raise RiskVeto(
+                f'Max open positions reached: {current}/{max_pos}'
+            )
 
 
 def get_active_config() -> StrategyConfig:

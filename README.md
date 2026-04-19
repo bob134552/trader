@@ -9,12 +9,12 @@ A local AI-driven stock trading app. A LightGBM model generates directional sign
 | Layer | Technology |
 |---|---|
 | Web framework | Django 6.0 |
-| ML model | LightGBM (binary classifier) |
-| Technical indicators | pandas-ta (RSI, SMA, MACD, Bollinger Bands, volume ratio) |
-| News sentiment | Alpaca News API + VADER |
+| ML model | LightGBM (3-class multiclass: SHORT / HOLD / LONG) |
+| Technical indicators | pandas-ta (MACD, Bollinger Bands, ATR, volume ratio, return momentum, overnight gap, SPY-relative return, RSI extreme) |
+| News sentiment | Alpaca News API + FinBERT (falls back to VADER if not installed) |
 | Broker | Alpaca Markets (paper trading via alpaca-py) |
 | Scheduler | APScheduler 3 + django-apscheduler (DB-persisted) |
-| Database | PostgreSQL 16 (Docker) |
+| Database | SQLite (dev) / PostgreSQL (prod) |
 | Dashboard updates | django-htmx |
 | Hot reload (dev) | django-browser-reload |
 
@@ -157,7 +157,7 @@ python manage.py backfill_bars --symbols AAPL MSFT NVDA
 
 ## 9. Train the Model
 
-Downloads 3 years of daily bars from Yahoo Finance and trains the LightGBM binary classifier. Saves to `models/lgbm.pkl`.
+Downloads 3 years of daily bars from Yahoo Finance and trains the LightGBM 3-class classifier (SHORT / HOLD / LONG). Saves to `models/lgbm_YYYYMMDD_HHMMSS.pkl` with a sidecar JSON containing validation loss, feature list, and training metadata. A regression gate rejects a new model if its validation loss is worse than the previous one (unless the feature set changed).
 
 ```bash
 python manage.py train_model
@@ -192,12 +192,13 @@ APScheduler starts automatically. On weekdays:
 
 | Time (US Eastern) | Job |
 |---|---|
-| 09:30 | Fetch last 24h of Alpaca news, score sentiment with VADER, store in DB |
+| 09:29 | Clear daily trading-halt flag (reset after previous day's loss cap trigger) |
+| 09:30 | Fetch last 24h of Alpaca news, score sentiment with FinBERT/VADER, store in DB |
 | 09:32 | Download yesterday's daily bar for all active symbols |
 | 09:37 | Run the model, apply sentiment filter, check risk rules, route approved orders |
 | Every 5 min (09:00–16:00) | Sync open positions and record a portfolio snapshot |
-| Saturday 04:00 | Retrain LightGBM model |
-| Sunday 03:00 | Prune APScheduler job execution records older than 7 days |
+| Friday 17:00 | Retrain LightGBM model after market close |
+| Friday 17:30 | Prune APScheduler job execution records older than 7 days |
 
 Job execution history is visible in Django admin under **Django APScheduler**.
 
@@ -250,9 +251,10 @@ sync_bars()                     09:32 ET
 generate_and_route_signals()    09:37 ET
   ├─ Load active symbols (watchlist or full universe)
   ├─ Pre-screen: momentum + volume filter
+  ├─ Load SPY bars → compute SPY relative-return series (passed to add_indicators)
   ├─ For each symbol:
   │   ├─ bars_as_dataframe() → load bar history from DB
-  │   ├─ predict() → LightGBM inference → direction + confidence
+  │   ├─ predict() → LightGBM 3-class inference → SHORT / HOLD / LONG + confidence
   │   ├─ Sentiment gate: suppress LONG on strong negative news (< -0.3)
   │   │                  suppress SHORT on strong positive news (> +0.3)
   │   ├─ Signal.create() → persisted to DB
@@ -264,7 +266,7 @@ generate_and_route_signals()    09:37 ET
 
 ## News Sentiment
 
-News is fetched from the Alpaca News API (same credentials, no extra key). Each headline and summary is scored with VADER. The daily mean score per ticker is stored in `NewsSentiment` and used as a gate before signal execution:
+News is fetched from the Alpaca News API (same credentials, no extra key). Each headline and summary is scored with FinBERT (`ProsusAI/finbert`) if `transformers` and `torch` are installed, otherwise VADER is used as a fallback. The daily mean score per ticker is stored in `NewsSentiment` and used as a gate before signal execution:
 
 - Score `< -0.3` → LONG signal suppressed
 - Score `> +0.3` → SHORT signal suppressed
@@ -280,49 +282,52 @@ The sentiment score is also stored in `Signal.features` for later review. Tune t
 trading/
   config/
     settings.py
-    scheduler.py              ← APScheduler job definitions (6 jobs)
+    scheduler.py              ← APScheduler job definitions (7 jobs)
     urls.py, wsgi.py
   market/
     models.py                 ← Symbol, Bar, NewsSentiment
     services/
       alpaca.py               ← bar sync, latest price, news fetch
-    tasks.py                  ← sync_bars, sync_news_sentiment
+    tasks.py                  ← sync_bars, sync_news_sentiment (FinBERT/VADER scoring)
     management/commands/
       populate_universe.py    ← python manage.py populate_universe
       backfill_bars.py        ← python manage.py backfill_bars
   strategy/
-    models.py                 ← StrategyConfig, Signal
-    indicators.py             ← pandas-ta feature definitions (14 features)
-    agent.py                  ← LightGBM train + predict
-    risk.py                   ← RiskEngine, rule checks
-    tasks.py                  ← generate_and_route_signals, retrain_model
+    models.py                 ← StrategyConfig, Signal, BacktestRun
+    indicators.py             ← pandas-ta feature definitions (18 features)
+    agent.py                  ← LightGBM train + predict (3-class multiclass)
+    risk.py                   ← RiskEngine: halted check, confidence, loss cap, max open positions
+    tasks.py                  ← generate_and_route_signals, reset_trading_halt, retrain_model
     management/commands/
       train_model.py          ← python manage.py train_model
-      run_backtest.py         ← python manage.py run_backtest
+      run_backtest.py         ← python manage.py run_backtest (saves BacktestRun to DB)
   orders/
     models.py                 ← Order, Position, PortfolioSnapshot
     executor.py               ← qty calculation + Alpaca order submission
     tasks.py                  ← sync_positions_and_snapshot
   dashboard/
-    views.py                  ← home, positions, orders, signals, settings, market watch
+    views.py                  ← home, positions, orders, signals, backtests, query, settings, market watch
     forms.py                  ← StrategyConfigForm with watchlist text conversion
     urls.py
     templates/dashboard/
       base.html               ← dark zinc layout, nav, HTMX + Tailwind CDN
-      home.html               ← equity curve + portfolio stats
+      home.html               ← equity curve, P&L by symbol chart, model info card, portfolio stats
       positions.html          ← open positions with close button
       orders.html             ← order history, filterable by status
       signals.html            ← signal log, filterable by direction
       market.html             ← TradingView chart + live snapshot metrics
+      backtests.html          ← backtest history table with expandable metrics detail
+      query.html              ← ad-hoc model query: enter ticker, get direction + feature snapshot
       settings.html           ← risk settings form, preset profiles, watchlist groups
       login.html
       partials/
-        portfolio_stats.html  ← HTMX stat cards (equity, cash, buying power, P&L)
+        portfolio_stats.html  ← HTMX stat cards (equity, cash, buying power, P&L, win rate)
         equity_chart.html     ← TradingView lightweight-charts area chart
         positions_table.html  ← HTMX-refreshable positions table
         stock_snapshot.html   ← HTMX metrics cards for market watch (15 s refresh)
   models/
-    lgbm.pkl                  ← trained LightGBM model (generated by train_model)
+    lgbm_YYYYMMDD_HHMMSS.pkl  ← trained LightGBM model (timestamped, generated by train_model)
+    lgbm_YYYYMMDD_HHMMSS.json ← sidecar: val_loss, feature_cols, trained_at, num_rounds, num_bars
   logs/
     trader.log                ← rotating app log (10 MB, 5 backups)
 ```
@@ -346,8 +351,9 @@ trading/
 | Layer | Technology |
 |---|---|
 | Web framework | Django 6 |
-| ML model | LightGBM (binary classifier) |
-| Technical indicators | pandas-ta (RSI, SMA, MACD, Bollinger Bands, volume ratio) |
+| ML model | LightGBM (3-class multiclass: SHORT / HOLD / LONG) |
+| Technical indicators | pandas-ta (MACD, Bollinger Bands, ATR, volume ratio, return momentum, overnight gap, SPY-relative return, RSI extreme) |
+| News sentiment | FinBERT (`ProsusAI/finbert`) with VADER fallback |
 | Broker | Alpaca Markets (paper trading) |
 | Scheduler | APScheduler (runs inside the Django process) |
 | Database | SQLite (Django ORM) |
@@ -474,7 +480,7 @@ Re-run weekly (or add it to the scheduler) to refresh the universe as new stocks
 
 ## 7. Train the Model
 
-Downloads historical daily bars from Yahoo Finance (no API key needed) and trains the LightGBM classifier. The trained model is saved to `models/lgbm.pkl`.
+Downloads historical daily bars from Yahoo Finance (no API key needed) and trains the LightGBM 3-class classifier (SHORT / HOLD / LONG). The model is saved as `models/lgbm_YYYYMMDD_HHMMSS.pkl` with a companion JSON sidecar (`lgbm_YYYYMMDD_HHMMSS.json`) storing validation loss, feature list, and training metadata. A regression gate automatically rejects a new model if its validation loss is worse than the previous one.
 
 ```bash
 # Uses the watchlist from your StrategyConfig by default
@@ -513,9 +519,13 @@ The APScheduler starts automatically when the server runs. On weekdays it will:
 
 | Time (US Eastern) | Job |
 |---|---|
+| 09:29 | Clear daily trading-halt flag (reset after previous day's loss cap trigger) |
+| 09:30 | Fetch last 24h of Alpaca news, score sentiment with FinBERT/VADER, store in DB |
 | 09:32 | Download yesterday's daily bar for all active symbols |
 | 09:37 | Run the model, generate signals, check risk rules, route approved orders |
 | Every 5 min (09:00–16:00) | Sync open positions and record a portfolio snapshot |
+| Friday 17:00 | Retrain LightGBM model after market close |
+| Friday 17:30 | Prune APScheduler job execution records older than 7 days |
 
 ---
 
@@ -537,11 +547,13 @@ Alternatively, use Django admin at `http://localhost:8000/admin` → **Strategy 
 
 | URL | Page | Description |
 |---|---|---|
-| `/` | Home | Equity curve + live portfolio stats (cash, buying power, daily P&L). Auto-refreshes every 60 s. |
+| `/` | Home | Equity curve, P&L by symbol chart, active model info card, live portfolio stats. Auto-refreshes every 60 s. |
 | `/positions/` | Positions | Open positions table with unrealised P&L and a one-click Close button. |
 | `/orders/` | Orders | Full order history, filterable by status. Shows model confidence and blocked reason per row. |
-| `/signals/` | Signals | Raw signal log, filterable by direction (LONG/SHORT/HOLD). Shows RSI, MACD, BBP snapshots. |
-| `/market/` | Market Watch | Live TradingView chart (with RSI + MACD studies) for any symbol in your watchlist. Metrics cards (price, change, high, low, volume) refresh every 15 s via Alpaca's snapshot API. |
+| `/signals/` | Signals | Raw signal log, filterable by direction (LONG/SHORT/HOLD). Shows indicator snapshots. |
+| `/backtests/` | Backtests | History of all `run_backtest` runs with return, Sharpe, drawdown, win rate, and expandable metrics detail. |
+| `/query/` | Query Model | Ad-hoc prediction: enter any ticker to get the current direction, confidence, and full indicator snapshot. |
+| `/market/` | Market Watch | Live TradingView chart (with RSI + MACD studies) for any symbol in your watchlist. Metrics cards refresh every 15 s via Alpaca's snapshot API. |
 | `/settings/` | Settings | Risk limits, watchlist, and auto-trade toggle. Includes quick-add preset groups (Tech, Finance, Energy, Healthcare, ETFs, etc.). |
 | `/admin/` | Django Admin | Full model-level access for debugging. |
 
@@ -555,9 +567,11 @@ All configurable at `http://localhost:8000/settings/` or in Django admin under *
 |---|---|---|
 | `watchlist` | `[]` | Comma-separated tickers to restrict trading to. Empty = trade all active symbols from `populate_universe`. Use the preset group buttons on the Settings page to quickly add common groups. |
 | `max_position_pct` | 10% | Max portfolio percentage per position |
-| `daily_loss_cap_pct` | 2% | Halt trading if daily loss exceeds this |
-| `stop_loss_pct` | 2% | Per-trade stop loss (for future implementation) |
+| `daily_loss_cap_pct` | 2% | Halt trading if daily loss exceeds this. When triggered, sets `trading_halted = True` and blocks all further signals until reset at 09:29 the next day. |
+| `stop_loss_pct` | 2% | Per-trade stop loss |
 | `min_confidence` | 60% | Minimum model confidence to act on a signal |
+| `max_open_positions` | 5 | Maximum number of simultaneously open positions. New signals are blocked when this limit is reached. |
+| `trading_halted` | False | Set automatically when the daily loss cap is breached. Auto-resets at 09:29 ET the next trading day. Can also be set manually to pause trading. |
 | `auto_trade` | False | Master switch — must be True for orders to be placed |
 | `enabled` | True | Kill switch — set to False to halt all activity immediately |
 
@@ -573,47 +587,55 @@ trading/
   requirements.txt
   .env                        ← secrets, never committed
   models/
-    lgbm.pkl                  ← trained model (created by train_model)
+    lgbm_YYYYMMDD_HHMMSS.pkl  ← trained model (timestamped, created by train_model)
+    lgbm_YYYYMMDD_HHMMSS.json ← sidecar: val_loss, feature_cols, trained_at, num_rounds
   config/
     settings.py
-    scheduler.py              ← APScheduler job definitions
+    scheduler.py              ← APScheduler job definitions (7 jobs)
     urls.py, wsgi.py
   market/
-    models.py                 ← Symbol, Bar
+    models.py                 ← Symbol, Bar, NewsSentiment
     services/
-      alpaca.py               ← bar sync + latest price via Alpaca
-    tasks.py                  ← sync_bars scheduled task
+      alpaca.py               ← bar sync, latest price, news fetch
+    tasks.py                  ← sync_bars, sync_news_sentiment (FinBERT/VADER scoring)
+    management/commands/
+      populate_universe.py    ← python manage.py populate_universe
+      backfill_bars.py        ← python manage.py backfill_bars
   strategy/
-    models.py                 ← StrategyConfig, Signal
-    indicators.py             ← pandas-ta feature definitions
-    agent.py                  ← LightGBM train + predict
-    risk.py                   ← RiskEngine, rule checks
-    tasks.py                  ← generate_and_route_signals scheduled task
+    models.py                 ← StrategyConfig, Signal, BacktestRun
+    indicators.py             ← pandas-ta feature definitions (18 features)
+    agent.py                  ← LightGBM train + predict (3-class multiclass)
+    risk.py                   ← RiskEngine: halted check, confidence, loss cap, max open positions
+    tasks.py                  ← generate_and_route_signals, reset_trading_halt, retrain_model
     management/commands/
       train_model.py          ← python manage.py train_model
-      run_backtest.py         ← python manage.py run_backtest
+      run_backtest.py         ← python manage.py run_backtest (saves BacktestRun to DB)
   orders/
     models.py                 ← Order, Position, PortfolioSnapshot
     executor.py               ← qty calc + Alpaca order submission
     tasks.py                  ← sync_positions_and_snapshot scheduled task
   dashboard/
-    views.py                  ← home, positions, orders, signals, settings, market watch
+    views.py                  ← home, positions, orders, signals, backtests, query, settings, market watch
     forms.py                  ← StrategyConfigForm with watchlist text conversion
     urls.py
     templates/dashboard/
       base.html               ← dark zinc layout, nav, HTMX + Tailwind CDN
-      home.html               ← equity curve + portfolio stats
+      home.html               ← equity curve, P&L chart, model info card, portfolio stats
       positions.html          ← open positions with close button
       orders.html             ← order history, filterable by status
       signals.html            ← signal log, filterable by direction
+      backtests.html          ← backtest history table with expandable metrics
+      query.html              ← ad-hoc model query by ticker
       market.html             ← TradingView chart + live metrics cards
       settings.html           ← risk settings form with preset watchlist groups
       login.html
       partials/
-        portfolio_stats.html  ← HTMX stat cards (equity, cash, buying power, P&L)
+        portfolio_stats.html  ← HTMX stat cards (equity, cash, buying power, P&L, win rate)
         equity_chart.html     ← TradingView lightweight-charts area chart
         positions_table.html  ← HTMX-refreshable positions table
         stock_snapshot.html   ← HTMX metrics cards for market watch (15 s refresh)
+  logs/
+    trader.log                ← rotating app log (10 MB, 5 backups)
 ```
 
 ---
@@ -626,4 +648,4 @@ trading/
 4. Only then set `ALPACA_PAPER=False` in `.env` and restart the server.
 5. Alpaca's paper and live environments use separate API keys — generate a new key pair in the **Live Trading** section of the Alpaca dashboard.
 
-> The app has no broker-side stop losses yet. For live trading, add a stop-loss order alongside every market entry before going live.
+> The app submits market orders only. For live trading, consider adding bracket orders (stop loss + take profit) in `orders/executor.py` before going live.

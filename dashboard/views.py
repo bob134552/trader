@@ -1,3 +1,4 @@
+import collections
 import json
 
 from django.contrib import messages
@@ -6,27 +7,96 @@ from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django_htmx.http import trigger_client_event
 
-from market.models import Symbol
+from market.models import NewsArticle, Symbol
 from market.services.alpaca import get_stock_snapshot
 from orders.models import Order, PortfolioSnapshot, Position
-from strategy.models import Signal
+from strategy.models import BacktestRun, Signal
 from strategy.risk import get_active_config
 
 from .forms import StrategyConfigForm
 
 
+def _model_info() -> dict:
+    """
+    Read the latest model sidecar JSON and return a display-ready dict.
+    Returns an empty dict if no model or sidecar exists.
+    """
+    try:
+        from strategy.agent import _get_latest_model_path, _sidecar_path
+        model_path = _get_latest_model_path()
+        if not model_path:
+            return {}
+        info = {'filename': model_path.name}
+        sidecar = _sidecar_path(model_path)
+        if sidecar.exists():
+            data = json.loads(sidecar.read_text())
+            info['val_loss'] = data.get('val_loss')
+            info['trained_at'] = data.get('trained_at', '')
+            info['num_rounds'] = data.get('num_rounds')
+            info['num_bars'] = data.get('num_bars')
+        return info
+    except Exception:
+        return {}
+
+
+def _performance_stats() -> dict:
+    """
+    Compute win/loss stats from Signal records that have confirmed outcomes.
+    """
+    qs = Signal.objects.filter(acted_on=True, outcome__isnull=False)
+    total = qs.count()
+    wins = qs.filter(outcome=Signal.WIN).count()
+    acted_total = Signal.objects.filter(acted_on=True).count()
+    return {
+        'wins': wins,
+        'losses': total - wins,
+        'total_outcomes': total,
+        'acted_total': acted_total,
+        'win_rate': round(wins / total * 100, 1) if total > 0 else None,
+    }
+
+
+def _pnl_by_symbol() -> str:
+    """
+    Return a JSON-serialisable list of {symbol, pnl} dicts sorted by pnl desc.
+    Only includes signals with entry_price and exit_price set.
+    """
+    qs = Signal.objects.filter(
+        acted_on=True,
+        outcome__isnull=False,
+        entry_price__isnull=False,
+        exit_price__isnull=False,
+    ).values('symbol', 'direction', 'entry_price', 'exit_price')
+
+    pnl_map: dict[str, float] = collections.defaultdict(float)
+    for row in qs:
+        pnl = float(row['exit_price']) - float(row['entry_price'])
+        if row['direction'] == Signal.SHORT:
+            pnl = -pnl
+        pnl_map[row['symbol']] += pnl
+
+    data = sorted(
+        [{'symbol': s, 'pnl': round(p, 2)} for s, p in pnl_map.items()],
+        key=lambda x: x['pnl'],
+        reverse=True,
+    )
+    return json.dumps(data)
+
+
 @login_required
 def home(request):
-    from market.models import NewsArticle
     snapshot = PortfolioSnapshot.objects.first()
     ticker_filter = request.GET.get('ticker', '').upper().strip()
-    news_qs = NewsArticle.objects.all()
+    articles_qs = NewsArticle.objects.all()
     if ticker_filter:
-        news_qs = news_qs.filter(tickers__contains=ticker_filter)
+        articles_qs = articles_qs.filter(tickers__contains=ticker_filter)
     context = {
         'snapshot': snapshot,
-        'articles': list(news_qs[:100]),
         'ticker_filter': ticker_filter,
+        'articles': list(articles_qs[:100]),
+        'model_info': _model_info(),
+        'performance_stats': _performance_stats(),
+        'pnl_by_symbol_json': _pnl_by_symbol(),
     }
     return render(request, 'dashboard/home.html', context)
 
@@ -112,13 +182,17 @@ def settings_view(request):
     })
 
 
-# --- HTMX partials -----------------------------------------------------------
+@login_required
+def backtests(request):
+    runs = BacktestRun.objects.all()[:20]
+    return render(request, 'dashboard/backtests.html', {'runs': runs})
+
 
 @login_required
 def query_model(request):
     """
-    Run the model on demand for any ticker the user types in.
-    Also shows the last 10 signals for that ticker with their outcomes.
+    Ad-hoc model prediction: user enters a ticker and gets back the current
+    direction, confidence, sentiment, and indicator snapshot.
     """
     result = None
     ticker = ''
@@ -127,42 +201,67 @@ def query_model(request):
     if request.method == 'POST':
         ticker = request.POST.get('ticker', '').upper().strip()
         if ticker:
-            from market.services.alpaca import bars_as_dataframe
-            from strategy.agent import load_model, predict
-            from strategy.tasks import MIN_BARS_REQUIRED as TASK_MIN, _get_today_sentiment
+            try:
+                from market.services.alpaca import bars_as_dataframe
+                from strategy.agent import load_model, predict
 
-            df = bars_as_dataframe(ticker)
-            if df.empty or len(df) < TASK_MIN:
-                result = {
-                    'error': f'Not enough bar history for {ticker} ({len(df)} bars, need {TASK_MIN}).',
-                }
-            else:
-                model = load_model()
-                prediction = predict(df, model=model)
-                sentiment = _get_today_sentiment(ticker)
-                result = {
-                    'ticker': ticker,
-                    'direction': prediction['direction'],
-                    'confidence': prediction['confidence'],
-                    'sentiment': sentiment,
-                    'features': prediction['features'],
-                }
+                df = bars_as_dataframe(ticker)
+                if df is None or df.empty or len(df) < 60:
+                    result = {'error': f'Not enough bars for {ticker}.'}
+                else:
+                    model = load_model()
+                    pred = predict(df, model=model)
+                    sentiment = None
+                    try:
+                        from strategy.tasks import _get_today_sentiment
+                        sentiment = _get_today_sentiment(ticker)
+                    except Exception:
+                        pass
+                    result = {
+                        'ticker': ticker,
+                        'direction': pred['direction'],
+                        'confidence': pred['confidence'],
+                        'features': pred['features'],
+                        'sentiment': sentiment,
+                    }
+            except Exception as exc:
+                result = {'error': str(exc)}
 
-            recent_signals = list(
-                Signal.objects.filter(symbol=ticker).order_by('-created_at')[:10]
-            )
+        recent_signals = (
+            Signal.objects.filter(symbol=ticker)
+            .order_by('-created_at')[:10]
+        )
 
     return render(request, 'dashboard/query.html', {
-        'result': result,
         'ticker': ticker,
+        'result': result,
         'recent_signals': recent_signals,
+    })
+
+
+# --- HTMX partials -----------------------------------------------------------
+
+@login_required
+def news(request):
+    ticker_filter = request.GET.get('ticker', '').upper().strip()
+    qs = NewsArticle.objects.all()
+    if ticker_filter:
+        qs = qs.filter(tickers__contains=ticker_filter)
+    articles = list(qs[:100])
+    return render(request, 'dashboard/news.html', {
+        'articles': articles,
+        'ticker_filter': ticker_filter,
     })
 
 
 @login_required
 def htmx_portfolio_stats(request):
     snapshot = PortfolioSnapshot.objects.first()
-    return render(request, 'dashboard/partials/portfolio_stats.html', {'snapshot': snapshot})
+    return render(
+        request,
+        'dashboard/partials/portfolio_stats.html',
+        {'snapshot': snapshot, 'performance_stats': _performance_stats()},
+    )
 
 
 @login_required

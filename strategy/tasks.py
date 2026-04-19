@@ -111,6 +111,16 @@ def generate_and_route_signals():
     # Load model once — avoids a pickle.load() disk read on every ticker.
     model = load_model()
 
+    # SPY benchmark for spy_relative feature. Falls back gracefully if SPY
+    # bars are not in the DB (spy_relative will be 0 for all predictions).
+    spy_returns = None
+    try:
+        spy_df = bars_as_dataframe('SPY')
+        if spy_df is not None and not spy_df.empty:
+            spy_returns = spy_df['close'].pct_change(1)
+    except Exception:
+        pass
+
     risk_engine = RiskEngine(config)
 
     for ticker in tickers:
@@ -120,7 +130,7 @@ def generate_and_route_signals():
                 logger.info('Insufficient bars for %s; skipping', ticker)
                 continue
 
-            result = predict(df, model=model)
+            result = predict(df, model=model, spy_returns=spy_returns)
 
             # --- News sentiment gate ---
             # If today's sentiment is strongly negative and the model says LONG,
@@ -170,6 +180,28 @@ def generate_and_route_signals():
 
         except Exception:
             logger.exception('Error processing signal for %s', ticker)
+
+
+def reset_trading_halt():
+    """
+    Reset the trading_halted flag on all StrategyConfig records.
+    Runs at 09:29 ET Mon-Fri (1 minute before market open) so any halt
+    triggered by the previous day's loss cap is cleared automatically.
+    """
+    from django.db.utils import OperationalError
+
+    from strategy.models import StrategyConfig
+
+    try:
+        updated = StrategyConfig.objects.filter(
+            trading_halted=True
+        ).update(trading_halted=False)
+        if updated:
+            logger.info(
+                'Reset trading_halted on %d config(s)', updated
+            )
+    except OperationalError:
+        logger.warning('DB not ready; skipping reset_trading_halt')
 
 
 def retrain_model():

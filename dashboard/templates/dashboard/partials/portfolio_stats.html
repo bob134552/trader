@@ -1,23 +1,47 @@
 {% if snapshot %}
-<div class="grid grid-cols-2 gap-4 sm:grid-cols-4" id="portfolio-stats">
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-    <p class="text-xs text-zinc-500 mb-1">Equity</p>
-    <p class="text-2xl font-semibold text-white">${{ snapshot.equity|floatformat:2 }}</p>
+<div id="portfolio-stats">
+  <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+      <p class="text-xs text-zinc-500 mb-1">Equity</p>
+      <p class="text-2xl font-semibold text-white">${{ snapshot.equity|floatformat:2 }}</p>
+    </div>
+    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+      <p class="text-xs text-zinc-500 mb-1">Cash</p>
+      <p class="text-2xl font-semibold text-white">${{ snapshot.cash|floatformat:2 }}</p>
+    </div>
+    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+      <p class="text-xs text-zinc-500 mb-1">Buying Power</p>
+      <p class="text-2xl font-semibold text-white">${{ snapshot.buying_power|floatformat:2 }}</p>
+    </div>
+    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+      <p class="text-xs text-zinc-500 mb-1">Daily P&amp;L</p>
+      <p class="text-2xl font-semibold {% if snapshot.daily_pnl >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
+        {% if snapshot.daily_pnl >= 0 %}+{% endif %}${{ snapshot.daily_pnl|floatformat:2 }}
+      </p>
+    </div>
   </div>
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-    <p class="text-xs text-zinc-500 mb-1">Cash</p>
-    <p class="text-2xl font-semibold text-white">${{ snapshot.cash|floatformat:2 }}</p>
+  {% if performance_stats %}
+  <div class="grid grid-cols-3 gap-4 mt-4">
+    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+      <p class="text-xs text-zinc-500 mb-1">Win Rate</p>
+      <p class="text-2xl font-semibold {% if performance_stats.win_rate %}{% if performance_stats.win_rate >= 50 %}text-green-400{% else %}text-red-400{% endif %}{% else %}text-zinc-700{% endif %}">
+        {% if performance_stats.win_rate %}{{ performance_stats.win_rate }}%{% else %}—{% endif %}
+      </p>
+    </div>
+    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+      <p class="text-xs text-zinc-500 mb-1">Closed Trades</p>
+      <p class="text-2xl font-semibold text-white">{{ performance_stats.total_outcomes }}</p>
+    </div>
+    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
+      <p class="text-xs text-zinc-500 mb-1">Wins / Losses</p>
+      <p class="text-2xl font-semibold text-white">
+        <span class="text-green-400">{{ performance_stats.wins }}</span>
+        <span class="text-zinc-600">/</span>
+        <span class="text-red-400">{{ performance_stats.losses }}</span>
+      </p>
+    </div>
   </div>
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-    <p class="text-xs text-zinc-500 mb-1">Buying Power</p>
-    <p class="text-2xl font-semibold text-white">${{ snapshot.buying_power|floatformat:2 }}</p>
-  </div>
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-    <p class="text-xs text-zinc-500 mb-1">Daily P&amp;L</p>
-    <p class="text-2xl font-semibold {% if snapshot.daily_pnl >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
-      {% if snapshot.daily_pnl >= 0 %}+{% endif %}${{ snapshot.daily_pnl|floatformat:2 }}
-    </p>
-  </div>
+  {% endif %}
 </div>
 {% else %}
 <div class="grid grid-cols-2 gap-4 sm:grid-cols-4" id="portfolio-stats">

@@ -66,10 +66,10 @@ def _prune_old_models() -> None:
 # Dead-zone threshold: bars with |next_return| > this get a directional label.
 # Bars inside ±threshold are labelled HOLD, preventing the model from treating
 # near-zero returns as either clear LONG or SHORT.
-LABEL_THRESHOLD = 0.005  # 0.5 %
+LABEL_THRESHOLD = 0.0075  # 0.75 %
 
 # Minimum class probability required to emit a directional signal.
-SIGNAL_THRESHOLD = 0.45
+SIGNAL_THRESHOLD = 0.50
 
 LGB_PARAMS = {
     'objective': 'multiclass',
@@ -127,16 +127,17 @@ def train(df: pd.DataFrame, num_boost_round: int = 500, raw: bool = True) -> lgb
 
     # Record previous best val_loss for the regression gate below.
     prev_val_loss: float | None = None
+    prev_features: list = []
     latest_path = _get_latest_model_path()
     if latest_path and latest_path.name != 'lgbm.pkl':
         sidecar = _sidecar_path(latest_path)
         if sidecar.exists():
             try:
-                prev_val_loss = json.loads(
-                    sidecar.read_text()
-                ).get('val_loss')
+                sidecar_data = json.loads(sidecar.read_text())
+                prev_val_loss = sidecar_data.get('val_loss')
+                prev_features = sidecar_data.get('feature_cols', [])
             except Exception:
-                pass
+                prev_features = []
 
     # Time-based 80/20 split so validation always comes from the most recent bars.
     # Random splits leak future information across the time series.
@@ -164,8 +165,12 @@ def train(df: pd.DataFrame, num_boost_round: int = 500, raw: bool = True) -> lgb
 
     # Regression gate: if the new model is >=5% worse than the previous,
     # discard it and keep the existing model to avoid degrading live trading.
+    # Skip the gate when the feature set has changed (apples-to-oranges
+    # val_loss comparison after a deliberate feature update).
+    features_changed = set(prev_features) != set(FEATURE_COLS) if prev_features else False
     if (
-        prev_val_loss is not None
+        not features_changed
+        and prev_val_loss is not None
         and new_val_loss is not None
         and new_val_loss > prev_val_loss * 1.05
     ):
@@ -189,6 +194,7 @@ def train(df: pd.DataFrame, num_boost_round: int = 500, raw: bool = True) -> lgb
         'trained_at': datetime.datetime.now().isoformat(),
         'num_rounds': model.num_trees(),
         'num_bars': len(df),
+        'feature_cols': FEATURE_COLS,
     }
     _sidecar_path(new_path).write_text(
         json.dumps(sidecar_data, indent=2)
@@ -212,7 +218,11 @@ def load_model() -> lgb.Booster | None:
         return pickle.load(fh)
 
 
-def predict(df: pd.DataFrame, model: lgb.Booster | None = None) -> dict:
+def predict(
+    df: pd.DataFrame,
+    model: lgb.Booster | None = None,
+    spy_returns: pd.Series | None = None,
+) -> dict:
     """
     Generate a trading signal for the latest bar in df.
 
@@ -235,7 +245,7 @@ def predict(df: pd.DataFrame, model: lgb.Booster | None = None) -> dict:
         )
         return {'direction': 'HOLD', 'confidence': 0.0, 'features': {}}
 
-    df = add_indicators(df)
+    df = add_indicators(df, spy_returns=spy_returns)
     latest = df[FEATURE_COLS].iloc[-1]
 
     if latest.isna().any():

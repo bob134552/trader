@@ -7,12 +7,13 @@ jobs are recorded even if the server was down when they were due.
 Jobs are visible in Django admin under "Django APScheduler".
 
 Schedule:
+  09:29 ET Mon-Fri  reset_trading_halt       — clear daily-halt flag before open
   09:30 ET Mon-Fri  sync_news_sentiment      — fetch Alpaca news, score with VADER, upsert DB
   09:32 ET Mon-Fri  sync_bars                — download yesterday's daily bar after open
   09:37 ET Mon-Fri  generate_and_route       — run signals after bars are synced
   every 5m  Mon-Fri  sync_positions_snapshot — keep positions + portfolio up to date
-  04:00 ET Sat       retrain_model           — weekly LightGBM retrain
-  03:00 ET Sun       delete_old_job_executions — prune APScheduler records older than 7 days
+  17:00 ET Fri       retrain_model           — weekly LightGBM retrain after market close
+  17:30 ET Fri       delete_old_job_executions — prune APScheduler records older than 7 days
 """
 
 import logging
@@ -58,12 +59,24 @@ def start():
 
     from market.tasks import sync_bars, sync_hourly_bars, sync_news_sentiment
     from orders.tasks import sync_positions_and_snapshot
-    from strategy.tasks import generate_and_route_signals, retrain_model
+    from strategy.tasks import (
+        generate_and_route_signals,
+        reset_trading_halt,
+        retrain_model,
+    )
 
     scheduler = get_scheduler()
 
     if scheduler.running:
         return
+
+    scheduler.add_job(
+        reset_trading_halt,
+        CronTrigger(day_of_week='mon-fri', hour=9, minute=29, timezone=NY_TZ),
+        id='reset_trading_halt',
+        replace_existing=True,
+        misfire_grace_time=60,
+    )
 
     scheduler.add_job(
         sync_news_sentiment,
@@ -107,18 +120,19 @@ def start():
         misfire_grace_time=300,
     )
 
+    # Retrain after Friday's close so the model is ready for Monday.
     scheduler.add_job(
         retrain_model,
-        CronTrigger(day_of_week='sat', hour=4, minute=0, timezone=NY_TZ),
+        CronTrigger(day_of_week='fri', hour=17, minute=0, timezone=NY_TZ),
         id='retrain_model',
         replace_existing=True,
-        misfire_grace_time=3600,  # run if server comes up within 1 hour of 04:00
+        misfire_grace_time=3600,
     )
 
-    # Prune old execution records once a week (Sunday 03:00 ET).
+    # Prune old execution records 30 min after retrain kicks off.
     scheduler.add_job(
         delete_old_job_executions,
-        CronTrigger(day_of_week='sun', hour=3, minute=0, timezone=NY_TZ),
+        CronTrigger(day_of_week='fri', hour=17, minute=30, timezone=NY_TZ),
         id='delete_old_job_executions',
         replace_existing=True,
         misfire_grace_time=3600,

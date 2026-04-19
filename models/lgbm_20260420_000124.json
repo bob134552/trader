@@ -1,0 +1,26 @@
+{
+  "val_loss": 0.9992394813492377,
+  "trained_at": "2026-04-20T00:01:24.394415",
+  "num_rounds": 1500,
+  "num_bars": 1714799,
+  "feature_cols": [
+    "MACD_12_26_9",
+    "MACDh_12_26_9",
+    "MACDs_12_26_9",
+    "BBL_20_2.0",
+    "BBU_20_2.0",
+    "BBB_20_2.0",
+    "BBP_20_2.0",
+    "volume_ratio",
+    "return_1d",
+    "return_5d",
+    "return_20d",
+    "atr_14_pct",
+    "overnight_gap",
+    "hl_ratio",
+    "day_of_week",
+    "return_1d_vol_adj",
+    "rsi_extreme",
+    "spy_relative"
+  ]
+}

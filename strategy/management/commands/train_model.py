@@ -102,7 +102,27 @@ class Command(BaseCommand):
         start = (date.today() - timedelta(days=years * 365)).strftime('%Y-%m-%d')
         end = date.today().strftime('%Y-%m-%d')
 
-        self.stdout.write(f'Downloading {years}y of daily bars for: {", ".join(symbols)}')
+        self.stdout.write(f'Downloading {years}y of daily bars for: {', '.join(symbols)}')
+
+        # Load SPY as benchmark for spy_relative feature.
+        # Falls back gracefully if unavailable.
+        spy_returns = None
+        try:
+            spy_df = yf.download(
+                'SPY', start=start, end=end,
+                auto_adjust=True, progress=False,
+            )
+            if spy_df is not None and not spy_df.empty:
+                if isinstance(spy_df.columns, pd.MultiIndex):
+                    spy_df.columns = spy_df.columns.get_level_values(0)
+                spy_df.columns = [c.lower() for c in spy_df.columns]
+                spy_returns = spy_df['close'].pct_change(1)
+                spy_returns.index = spy_returns.index.tz_localize(None)
+                self.stdout.write('  SPY benchmark loaded for spy_relative feature')
+        except Exception as exc:
+            self.stdout.write(
+                self.style.WARNING(f'  SPY download failed ({exc}); spy_relative=0')
+            )
 
         frames = []
         for ticker in symbols:
@@ -115,9 +135,14 @@ class Command(BaseCommand):
                 df.columns = df.columns.get_level_values(0)
             df.columns = [c.lower() for c in df.columns]
 
+            # Normalise index timezone before passing to add_indicators so
+            # the spy_returns reindex aligns correctly.
+            if hasattr(df.index, 'tz') and df.index.tz is not None:
+                df.index = df.index.tz_localize(None)
+
             # Compute indicators per-symbol so rolling windows never cross
             # symbol boundaries when we later concatenate.
-            df = add_indicators(df)
+            df = add_indicators(df, spy_returns=spy_returns)
             # Three-class label: 2=LONG, 1=HOLD (dead-zone), 0=SHORT
             future_return = df['close'].shift(-1) / df['close'] - 1
             df['label'] = 1  # HOLD by default
