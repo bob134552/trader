@@ -41,7 +41,7 @@ def get_scheduler() -> BackgroundScheduler:
 
 def delete_old_job_executions(max_age_seconds: int = 604_800):
     """Prune job execution records older than max_age_seconds (default: 7 days)."""
-    DjangoJobExecution.objects.delete_old_job_executions(max_age_seconds)
+    DjangoJobExecution.objects.delete_old_job_executions(max_age_seconds)  # type: ignore[attr-defined]
 
 
 def start():
@@ -138,4 +138,3 @@ def start():
 
     scheduler.start()
     logger.info('Scheduler started with %d jobs', len(scheduler.get_jobs()))
-
