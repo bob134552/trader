@@ -7,12 +7,15 @@ jobs are recorded even if the server was down when they were due.
 Jobs are visible in Django admin under "Django APScheduler".
 
 Schedule:
-  09:29 ET Mon-Fri  reset_trading_halt       — clear daily-halt flag before open
-  09:30 ET Mon-Fri  sync_news_sentiment      — fetch Alpaca news, score with VADER, upsert DB
-  09:32 ET Mon-Fri  sync_bars                — download yesterday's daily bar after open
-  09:37 ET Mon-Fri  generate_and_route       — run signals after bars are synced
-  every 5m  Mon-Fri  sync_positions_snapshot — keep positions + portfolio up to date
-  17:00 ET Fri       retrain_model           — weekly LightGBM retrain after market close
+  09:28 ET Mon-Fri  select_watchlist (daily)  — score all symbols, pick top 50 by model confidence
+  09:29 ET Mon-Fri  reset_trading_halt        — clear daily-halt flag before open
+  09:30 ET Mon-Fri  sync_news_sentiment       — fetch Alpaca news, score with VADER, upsert DB
+  09:32 ET Mon-Fri  sync_bars                 — download yesterday's daily bar after open
+  09:37 ET Mon-Fri  generate_and_route        — run signals after bars are synced
+  every 5m  Mon-Fri  sync_positions_snapshot  — keep positions + portfolio up to date
+  every 30m Mon-Fri  sync_hourly_bars         — keep intraday bars fresh (watchlist only)
+  17:00 ET Fri       retrain_model            — weekly LightGBM retrain after market close
+  19:00 ET Fri       select_watchlist (weekly)— rebuild watchlist with the freshly retrained model
   17:30 ET Fri       delete_old_job_executions — prune APScheduler records older than 7 days
 """
 
@@ -61,12 +64,22 @@ def start():
         generate_and_route_signals,
         reset_trading_halt,
         retrain_model,
+        select_watchlist,
     )
 
     scheduler = get_scheduler()
 
     if scheduler.running:
         return
+
+    # Re-score all symbols and pick the top 50 before each open.
+    scheduler.add_job(
+        select_watchlist,
+        CronTrigger(day_of_week='mon-fri', hour=9, minute=28, timezone=NY_TZ),
+        id='select_watchlist_daily',
+        replace_existing=True,
+        misfire_grace_time=60,
+    )
 
     scheduler.add_job(
         reset_trading_halt,
@@ -123,6 +136,15 @@ def start():
         retrain_model,
         CronTrigger(day_of_week='fri', hour=17, minute=0, timezone=NY_TZ),
         id='retrain_model',
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
+    # After retrain completes, re-score and rebuild the watchlist for next week.
+    scheduler.add_job(
+        select_watchlist,
+        CronTrigger(day_of_week='fri', hour=19, minute=0, timezone=NY_TZ),
+        id='select_watchlist_weekly',
         replace_existing=True,
         misfire_grace_time=3600,
     )

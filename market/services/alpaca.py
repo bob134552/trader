@@ -81,7 +81,7 @@ def sync_daily_bars(ticker: str, start: date, end: date | None = None) -> int:
         symbol_or_symbols=ticker,
         timeframe=TimeFrame.Day,
         start=datetime(start.year, start.month, start.day, tzinfo=timezone.utc),
-        end=datetime(end.year, end.month, end.day, tzinfo=timezone.utc),
+        end=datetime(end.year, end.month, end.day, 23, 59, tzinfo=timezone.utc),
     )
 
     bar_set = client.get_stock_bars(request)
@@ -118,12 +118,11 @@ def sync_daily_bars(ticker: str, start: date, end: date | None = None) -> int:
     return count
 
 
-def sync_hourly_bars(ticker: str, start: date, end: date | None = None) -> int:
+def fetch_hourly_bars(ticker: str, start: date, end: date | None = None):
     """
-    Download hourly bars for *ticker* from Alpaca and upsert into the DB.
-
-    Typically called during market hours to keep intraday context fresh.
-    Returns the number of bars inserted/updated.
+    Fetch hourly bars from Alpaca for *ticker* and return a DataFrame.
+    Does not touch the database. Safe to call from multiple threads.
+    Returns an empty DataFrame if no data is available.
     """
     end = end or date.today()
     client = _get_client()
@@ -133,16 +132,32 @@ def sync_hourly_bars(ticker: str, start: date, end: date | None = None) -> int:
         timeframe=TimeFrame.Hour,
         start=datetime(start.year, start.month, start.day, tzinfo=timezone.utc),
         end=datetime(end.year, end.month, end.day, 23, 59, tzinfo=timezone.utc),
+        feed='iex',
     )
 
     bar_set = client.get_stock_bars(request)
     bars = bar_set.df
 
     if bars.empty:
-        return 0
+        return bars
 
     if isinstance(bars.index, pd.MultiIndex):
         bars = bars.xs(ticker, level='symbol')
+
+    return bars
+
+
+def sync_hourly_bars(ticker: str, start: date, end: date | None = None) -> int:
+    """
+    Download hourly bars for *ticker* from Alpaca and upsert into the DB.
+
+    Typically called during market hours to keep intraday context fresh.
+    Returns the number of bars inserted/updated.
+    """
+    bars = fetch_hourly_bars(ticker, start=start, end=end)
+
+    if bars.empty:
+        return 0
 
     symbol_obj, _ = Symbol.objects.get_or_create(ticker=ticker)
     count = 0

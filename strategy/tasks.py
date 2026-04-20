@@ -204,6 +204,76 @@ def reset_trading_halt():
         logger.warning('DB not ready; skipping reset_trading_halt')
 
 
+def select_watchlist(
+    top_n: int = 50,
+    min_confidence: float = 55.0,
+):
+    """
+    Score every active symbol through the model and update StrategyConfig.watchlist
+    to the top_n tickers with the highest directional confidence (LONG or SHORT).
+
+    Symbols with fewer than MIN_BARS_REQUIRED bars are skipped.
+    Only tickers where confidence >= min_confidence are considered.
+
+    Runs after retrain on Fridays and each weekday morning before open so
+    the watchlist stays current without manual intervention.
+    """
+    from market.models import Symbol
+    from market.services.alpaca import bars_as_dataframe
+    from strategy.agent import load_model, predict
+    from strategy.risk import get_active_config
+
+    try:
+        config = get_active_config()
+        tickers = list(Symbol.objects.filter(active=True).values_list('ticker', flat=True))
+    except OperationalError:
+        logger.warning('DB not ready; skipping select_watchlist')
+        return
+
+    if not tickers:
+        logger.info('No active symbols found; skipping select_watchlist')
+        return
+
+    model = load_model()
+    if model is None:
+        logger.warning('No trained model found; skipping select_watchlist')
+        return
+
+    spy_returns = None
+    try:
+        spy_df = bars_as_dataframe('SPY')
+        if spy_df is not None and not spy_df.empty:
+            spy_returns = spy_df['close'].pct_change(1)
+    except Exception:
+        pass
+
+    scores: list[tuple[float, str]] = []
+
+    for ticker in tickers:
+        try:
+            df = bars_as_dataframe(ticker)
+            if df is None or df.empty or len(df) < MIN_BARS_REQUIRED:
+                continue
+            result = predict(df, model=model, spy_returns=spy_returns)
+            if result['direction'] == 'HOLD':
+                continue
+            if result['confidence'] >= min_confidence:
+                scores.append((result['confidence'], ticker))
+        except Exception:
+            logger.debug('select_watchlist skipped %s due to error', ticker, exc_info=True)
+
+    scores.sort(reverse=True)
+    new_watchlist = [ticker for _, ticker in scores[:top_n]]
+
+    config.watchlist = new_watchlist
+    config.save(update_fields=['watchlist'])
+
+    logger.info(
+        'select_watchlist: updated watchlist to %d symbols (from %d candidates, min_conf=%.1f%%)',
+        len(new_watchlist), len(scores), min_confidence,
+    )
+
+
 def retrain_model():
     """
     Weekly retrain job: re-runs train_model management command using the

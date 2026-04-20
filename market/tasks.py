@@ -4,6 +4,7 @@ Runs once daily after market open (configured in config/scheduler.py).
 """
 
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 
 from django.db.utils import OperationalError
@@ -127,11 +128,17 @@ def sync_hourly_bars():
         return
 
     today = date.today()
-    for ticker in tickers:
+
+    def _fetch(ticker):
         try:
             _sync_hourly(ticker, start=today, end=today)
         except Exception:
             logger.exception('Failed to sync hourly bars for %s', ticker)
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        futures = {pool.submit(_fetch, t): t for t in tickers}
+        for future in as_completed(futures):
+            future.result()  # re-raises any unhandled exception
 
 
 def sync_news_sentiment():
