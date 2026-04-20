@@ -9,10 +9,10 @@
 {% block content %}
 <h1 class="text-xl font-semibold mb-6">Portfolio Overview</h1>
 
-<!-- Stats cards — auto-refresh every 60 s via HTMX -->
+<!-- Stats cards — auto-refresh every 180 s via HTMX -->
 <div id="portfolio-stats"
      hx-get="{% url 'dashboard:htmx_portfolio_stats' %}"
-     hx-trigger="load, every 60s"
+     hx-trigger="load, every 180s"
      hx-swap="outerHTML">
   {% include "dashboard/partials/portfolio_stats.html" %}
 </div>
@@ -22,7 +22,7 @@
   <h2 class="text-sm font-medium text-zinc-400 mb-4">Equity Curve</h2>
   <div id="equity-chart-wrap"
        hx-get="{% url 'dashboard:htmx_equity_chart' %}"
-       hx-trigger="load"
+       hx-trigger="load, every 180s"
        hx-swap="innerHTML">
     <div class="h-64 flex items-center justify-center text-zinc-600 text-sm">Loading chart...</div>
   </div>

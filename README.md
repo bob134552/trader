@@ -184,7 +184,7 @@ APScheduler starts automatically. On weekdays:
 | 09:30 | Fetch last 24h of Alpaca news, score sentiment with FinBERT/VADER, store in DB |
 | 09:32 | Download yesterday's daily bar for all active symbols |
 | 09:37 | Run the model, apply sentiment filter, check risk rules, route approved orders |
-| Every 5 min (09:00–16:00) | Sync open positions and record a portfolio snapshot |
+| Every 3 min (09:00–16:00) | Sync open positions and record a portfolio snapshot |
 | Friday 17:00 | Retrain LightGBM model after market close |
 | Friday 17:30 | Prune APScheduler job execution records older than 7 days |
 
