@@ -137,3 +137,54 @@ def execute_signal(
         logger.exception('Broker order failed for %s', signal.symbol)
 
     return order_record
+
+
+def close_position_for_reversal(symbol: str, existing_position: Position) -> Order | None:
+    """
+    Close an existing position because the model has flipped direction.
+
+    Submits a market order on the opposite side to fully exit the position,
+    then removes the Position record so the incoming signal can enter fresh.
+    Returns the Order record on success, or None if the close failed.
+    """
+    qty = abs(int(float(existing_position.qty)))
+    if qty < 1:
+        return None
+
+    # Existing long → sell to close; existing short → buy to cover.
+    qty_is_positive = float(existing_position.qty) > 0
+    close_side = OrderSide.SELL if qty_is_positive else OrderSide.BUY
+
+    order_record = Order.objects.create(
+        signal=None,
+        symbol=symbol,
+        side=Order.SELL if close_side == OrderSide.SELL else Order.BUY,
+        qty=qty,
+        status=Order.PENDING,
+        blocked_reason='Reversal close',
+    )
+
+    try:
+        client = _get_trading_client()
+        broker_order = client.submit_order(
+            MarketOrderRequest(
+                symbol=symbol,
+                qty=qty,
+                side=close_side,
+                time_in_force=TimeInForce.DAY,
+            )
+        )
+        order_record.broker_order_id = str(broker_order.id)
+        order_record.save(update_fields=['broker_order_id', 'updated_at'])
+        logger.info(
+            'Reversal close submitted: %s %s x%d (broker id: %s)',
+            close_side.value, symbol, qty, broker_order.id,
+        )
+    except Exception:
+        order_record.status = Order.REJECTED
+        order_record.blocked_reason = 'Reversal close — broker rejected'
+        order_record.save(update_fields=['status', 'blocked_reason', 'updated_at'])
+        logger.exception('Reversal close failed for %s', symbol)
+        return None
+
+    return order_record

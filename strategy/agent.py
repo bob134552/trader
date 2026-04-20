@@ -69,7 +69,9 @@ def _prune_old_models() -> None:
 LABEL_THRESHOLD = 0.0075  # 0.75 %
 
 # Minimum class probability required to emit a directional signal.
-SIGNAL_THRESHOLD = 0.50
+# In a 3-class model random chance gives ~0.33 per class; 0.30 requires the
+# model to show a meaningful directional lean before emitting a signal.
+SIGNAL_THRESHOLD = 0.30
 
 LGB_PARAMS = {
     'objective': 'multiclass',

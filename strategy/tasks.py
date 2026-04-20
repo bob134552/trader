@@ -92,7 +92,7 @@ def generate_and_route_signals():
         else:
             tickers = list(Symbol.objects.filter(active=True).values_list('ticker', flat=True))
 
-        snapshot = PortfolioSnapshot.objects.first()
+        snapshot = PortfolioSnapshot.objects.order_by('-created_at').first()
     except OperationalError:
         logger.warning('DB not ready; skipping generate_and_route_signals')
         return
@@ -125,7 +125,9 @@ def generate_and_route_signals():
 
     for ticker in tickers:
         try:
-            df = bar_cache.get(ticker) or bars_as_dataframe(ticker)
+            df = bar_cache.get(ticker)
+            if df is None:
+                df = bars_as_dataframe(ticker)
             if df is None or df.empty or len(df) < MIN_BARS_REQUIRED:
                 logger.info('Insufficient bars for %s; skipping', ticker)
                 continue
@@ -151,6 +153,33 @@ def generate_and_route_signals():
                         ticker, sentiment_score,
                     )
                     continue
+
+            # --- Signal-based exit (reversal) ---
+            # If the model has flipped direction on a symbol we already hold,
+            # close the existing position before entering the new one.
+            if result['direction'] != Signal.HOLD:
+                try:
+                    from orders.models import Position
+                    from orders.executor import close_position_for_reversal
+                    existing = Position.objects.get(symbol=ticker)
+                    existing_is_long = float(existing.qty) > 0
+                    signal_is_long = result['direction'] == Signal.LONG
+                    if existing_is_long != signal_is_long:
+                        logger.info(
+                            '%s: reversing position (existing %s → new %s)',
+                            ticker,
+                            'LONG' if existing_is_long else 'SHORT',
+                            result['direction'],
+                        )
+                        closed = close_position_for_reversal(ticker, existing)
+                        if closed is None:
+                            logger.warning('%s: reversal close failed; skipping new signal', ticker)
+                            continue
+                        # Remove the local Position record so the risk engine
+                        # does not see a stale position for this symbol.
+                        existing.delete()
+                except Position.DoesNotExist:
+                    pass  # No existing position, normal entry
 
             signal = Signal.objects.create(
                 symbol=ticker,

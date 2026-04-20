@@ -103,8 +103,10 @@ def home(request):
 
 @login_required
 def positions(request):
+    from django.db.models import Sum
     positions_qs = Position.objects.all().order_by('symbol')
-    context = {'positions': positions_qs}
+    total_pnl = positions_qs.aggregate(t=Sum('unrealized_pnl'))['t'] or 0
+    context = {'positions': positions_qs, 'total_pnl': total_pnl}
     return render(request, 'dashboard/positions.html', context)
 
 
@@ -285,8 +287,10 @@ def htmx_equity_chart(request):
 
 @login_required
 def htmx_positions_table(request):
+    from django.db.models import Sum
     positions_qs = Position.objects.all().order_by('symbol')
-    return render(request, 'dashboard/partials/positions_table.html', {'positions': positions_qs})
+    total_pnl = positions_qs.aggregate(t=Sum('unrealized_pnl'))['t'] or 0
+    return render(request, 'dashboard/partials/positions_table.html', {'positions': positions_qs, 'total_pnl': total_pnl})
 
 
 @login_required
@@ -356,7 +360,7 @@ def market_watch(request):
 
     # Fall back to all active symbols if watchlist is empty.
     if watchlist:
-        symbols = watchlist
+        symbols = sorted(watchlist)
     else:
         symbols = list(Symbol.objects.filter(active=True).values_list('ticker', flat=True).order_by('ticker'))
 

@@ -12,7 +12,7 @@ Schedule:
   09:30 ET Mon-Fri  sync_news_sentiment       — fetch Alpaca news, score with VADER, upsert DB
   09:32 ET Mon-Fri  sync_bars                 — download yesterday's daily bar after open
   09:37 ET Mon-Fri  generate_and_route        — run signals after bars are synced
-  every 5m  Mon-Fri  sync_positions_snapshot  — keep positions + portfolio up to date
+  every 3m  Mon-Fri  sync_positions_snapshot  — keep positions + portfolio up to date
   every 30m Mon-Fri  sync_hourly_bars         — keep intraday bars fresh (watchlist only)
   17:00 ET Fri       retrain_model            — weekly LightGBM retrain after market close
   19:00 ET Fri       select_watchlist (weekly)— rebuild watchlist with the freshly retrained model
@@ -115,7 +115,7 @@ def start():
 
     scheduler.add_job(
         sync_positions_and_snapshot,
-        CronTrigger(day_of_week='mon-fri', hour='9-16', minute='*/5', timezone=NY_TZ),
+        CronTrigger(day_of_week='mon-fri', hour='9-16', minute='*/3', timezone=NY_TZ),
         id='sync_positions_and_snapshot',
         replace_existing=True,
         misfire_grace_time=60,

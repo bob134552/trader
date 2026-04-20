@@ -114,8 +114,12 @@ class RiskEngine:
             pass  # No existing position: new entry is allowed
 
     def _check_max_open_positions(self):
+        from orders.models import Order
         max_pos = self.config.max_open_positions
-        current = Position.objects.count()
+        # Count confirmed positions plus any orders not yet synced back.
+        confirmed = Position.objects.count()
+        pending = Order.objects.filter(status=Order.PENDING).values('symbol').distinct().count()
+        current = max(confirmed, pending)
         if current >= max_pos:
             raise RiskVeto(
                 f'Max open positions reached: {current}/{max_pos}'

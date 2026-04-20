@@ -19,4 +19,89 @@
      hx-swap="innerHTML">
   {% include "dashboard/partials/positions_table.html" %}
 </div>
+
+<script>
+(function () {
+  // col index → 0-based, numeric columns parsed as floats, others as strings
+  const NUMERIC_COLS = new Set([1, 2, 3, 4, 5]);
+
+  let sortCol = null;
+  let sortAsc = true;
+
+  function cellValue(row, col) {
+    const cell = row.querySelectorAll('td')[col];
+    if (!cell) return '';
+    const raw = cell.textContent.replace(/[$+%]/g, '').trim();
+    return NUMERIC_COLS.has(col) ? (parseFloat(raw) || 0) : raw.toLowerCase();
+  }
+
+  function sortTable(col) {
+    const wrap = document.getElementById('positions-wrap');
+    const tbody = wrap && wrap.querySelector('tbody');
+    if (!tbody) return;
+
+    if (sortCol === col) {
+      sortAsc = !sortAsc;
+    } else {
+      sortCol = col;
+      sortAsc = true;
+    }
+
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    rows.sort((a, b) => {
+      const va = cellValue(a, col);
+      const vb = cellValue(b, col);
+      if (va < vb) return sortAsc ? -1 : 1;
+      if (va > vb) return sortAsc ? 1 : -1;
+      return 0;
+    });
+    rows.forEach(r => tbody.appendChild(r));
+    updateIndicators(col);
+  }
+
+  function updateIndicators(activeCol) {
+    document.querySelectorAll('th[data-sort-col]').forEach(th => {
+      const idx = parseInt(th.dataset.sortCol, 10);
+      const indicator = th.querySelector('.sort-indicator');
+      if (!indicator) return;
+      if (idx === activeCol) {
+        indicator.textContent = sortAsc ? ' ▲' : ' ▼';
+      } else {
+        indicator.textContent = ' ⇅';
+      }
+    });
+  }
+
+  function attachHeaders() {
+    const wrap = document.getElementById('positions-wrap');
+    const ths = wrap && wrap.querySelectorAll('thead th');
+    if (!ths) return;
+    ths.forEach((th, i) => {
+      if (i === 6) return; // Action column — not sortable
+      th.dataset.sortCol = i;
+      th.style.cursor = 'pointer';
+      th.title = 'Click to sort';
+      if (!th.querySelector('.sort-indicator')) {
+        const span = document.createElement('span');
+        span.className = 'sort-indicator text-zinc-600 ml-1';
+        span.textContent = ' ⇅';
+        th.appendChild(span);
+      }
+      th.addEventListener('click', () => sortTable(i));
+    });
+  }
+
+  // Attach on initial load
+  document.addEventListener('DOMContentLoaded', attachHeaders);
+
+  // Re-attach after HTMX swaps (refresh button / close position)
+  document.body.addEventListener('htmx:afterSwap', (e) => {
+    if (e.detail.target && e.detail.target.id === 'positions-wrap') {
+      sortCol = null;
+      sortAsc = true;
+      attachHeaders();
+    }
+  });
+})();
+</script>
 {% endblock %}
