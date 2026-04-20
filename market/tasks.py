@@ -190,7 +190,7 @@ def sync_news_sentiment():
         chunk_set = set(chunk)
         try:
             response = news_client.get_news(NewsRequest(
-                symbols=','.join(chunk),
+                symbols=chunk,
                 limit=200,
                 sort='desc',
             ))
