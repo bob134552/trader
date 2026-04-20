@@ -55,8 +55,6 @@ def start():
         # The child process (RUN_MAIN=true) will start it.
         return
 
-    from django_apscheduler import util as dj_util
-
     from market.tasks import sync_bars, sync_hourly_bars, sync_news_sentiment
     from orders.tasks import sync_positions_and_snapshot
     from strategy.tasks import (
