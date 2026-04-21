@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Bar, Symbol
+from .models import Bar, CongressTrade, MarketRegime, NewsArticle, NewsSentiment, Symbol
 
 
 @admin.register(Symbol)
@@ -19,3 +19,38 @@ class BarAdmin(admin.ModelAdmin):
     list_filter = ('timeframe', 'symbol')
     search_fields = ('symbol__ticker',)
     ordering = ('-timestamp',)
+
+
+@admin.register(NewsSentiment)
+class NewsSentimentAdmin(admin.ModelAdmin):
+    list_display = ('ticker', 'date', 'score', 'article_count', 'created_at')
+    list_filter = ('date',)
+    search_fields = ('ticker',)
+    ordering = ('-date',)
+
+
+@admin.register(NewsArticle)
+class NewsArticleAdmin(admin.ModelAdmin):
+    list_display = ('headline_short', 'tickers', 'sentiment_score', 'published_at')
+    search_fields = ('headline',)
+    ordering = ('-published_at',)
+    readonly_fields = ('fetched_at',)
+
+    @admin.display(description='Headline')
+    def headline_short(self, obj):
+        return obj.headline[:80]
+
+
+@admin.register(MarketRegime)
+class MarketRegimeAdmin(admin.ModelAdmin):
+    list_display = ('date', 'vix_close', 'regime', 'created_at')
+    list_filter = ('regime',)
+    ordering = ('-date',)
+
+
+@admin.register(CongressTrade)
+class CongressTradeAdmin(admin.ModelAdmin):
+    list_display = ('politician', 'ticker', 'trade_type', 'amount_low', 'amount_high', 'transaction_date', 'disclosure_date')
+    list_filter = ('trade_type',)
+    search_fields = ('politician', 'ticker')
+    ordering = ('-transaction_date',)

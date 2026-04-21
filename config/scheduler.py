@@ -11,7 +11,7 @@ Schedule:
   09:29 ET Mon-Fri  reset_trading_halt        — clear daily-halt flag before open
   09:30 ET Mon-Fri  sync_news_sentiment       — fetch Alpaca news, score with VADER, upsert DB
   09:32 ET Mon-Fri  sync_bars                 — download yesterday's daily bar after open
-  09:37 ET Mon-Fri  generate_and_route        — run signals after bars are synced
+  10:02 ET Mon-Fri  generate_and_route        — run signals after bars are synced (~27 min sync)
   every 3m  Mon-Fri  sync_positions_snapshot  — keep positions + portfolio up to date
   every 30m Mon-Fri  sync_hourly_bars         — keep intraday bars fresh (watchlist only)
   17:00 ET Fri       retrain_model            — weekly LightGBM retrain after market close
@@ -123,7 +123,7 @@ def start():
 
     scheduler.add_job(
         generate_and_route_signals,
-        CronTrigger(day_of_week='mon-fri', hour=9, minute=37, timezone=NY_TZ),
+        CronTrigger(day_of_week='mon-fri', hour=10, minute=2, timezone=NY_TZ),
         id='generate_and_route_signals',
         replace_existing=True,
         misfire_grace_time=300,
@@ -131,6 +131,14 @@ def start():
 
     # Midday re-scan: run the same signal function a second time so intraday
     # momentum changes (hourly bars, updated sentiment) get a chance to act.
+    scheduler.add_job(
+        sync_news_sentiment,
+        CronTrigger(day_of_week='mon-fri', hour=12, minute=28, timezone=NY_TZ),
+        id='sync_news_sentiment_midday',
+        replace_existing=True,
+        misfire_grace_time=300,
+    )
+
     scheduler.add_job(
         generate_and_route_signals,
         CronTrigger(day_of_week='mon-fri', hour=12, minute=30, timezone=NY_TZ),

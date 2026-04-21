@@ -13,7 +13,7 @@ class OrderAdmin(admin.ModelAdmin):
 
 @admin.register(Position)
 class PositionAdmin(admin.ModelAdmin):
-    list_display = ('symbol', 'qty', 'avg_entry_price', 'current_price', 'unrealized_pnl', 'updated_at')
+    list_display = ('symbol', 'qty', 'avg_entry_price', 'current_price', 'unrealized_pnl', 'tp1_hit', 'tp2_hit', 'updated_at')
     ordering = ('symbol',)
 
 

@@ -42,17 +42,48 @@ def _model_info() -> dict:
 def _performance_stats() -> dict:
     """
     Compute win/loss stats from Signal records that have confirmed outcomes.
+    Includes profit factor and avg win/loss for a more complete picture.
     """
-    qs = Signal.objects.filter(acted_on=True, outcome__isnull=False)
+    qs = Signal.objects.filter(
+        acted_on=True,
+        outcome__isnull=False,
+        entry_price__isnull=False,
+        exit_price__isnull=False,
+    )
     total = qs.count()
-    wins = qs.filter(outcome=Signal.WIN).count()
+    wins_qs = qs.filter(outcome=Signal.WIN)
+    losses_qs = qs.filter(outcome=Signal.LOSS)
+    wins = wins_qs.count()
+    losses = losses_qs.count()
     acted_total = Signal.objects.filter(acted_on=True).count()
+
+    # Compute per-trade P&L amounts.
+    win_amounts = []
+    loss_amounts = []
+    for row in qs.values('direction', 'entry_price', 'exit_price', 'outcome'):
+        raw = float(row['exit_price']) - float(row['entry_price'])
+        pnl = -raw if row['direction'] == Signal.SHORT else raw
+        if row['outcome'] == Signal.WIN:
+            win_amounts.append(abs(pnl))
+        else:
+            loss_amounts.append(abs(pnl))
+
+    avg_win = round(sum(win_amounts) / len(win_amounts), 2) if win_amounts else None
+    avg_loss = round(sum(loss_amounts) / len(loss_amounts), 2) if loss_amounts else None
+    total_win = sum(win_amounts)
+    total_loss = sum(loss_amounts)
+    profit_factor = round(total_win / total_loss, 2) if total_loss > 0 else None
+
     return {
         'wins': wins,
-        'losses': total - wins,
+        'losses': losses,
         'total_outcomes': total,
         'acted_total': acted_total,
         'win_rate': round(wins / total * 100, 1) if total > 0 else None,
+        'avg_win': avg_win,
+        'avg_loss': avg_loss,
+        'profit_factor': profit_factor,
+        'total_pnl': round(total_win - total_loss, 2),
     }
 
 

@@ -64,6 +64,7 @@ class StrategyConfig(models.Model):
     )
     congress_politicians = models.JSONField(
         default=list,
+        blank=True,
         help_text='Politician names to track (empty list = all politicians).',
     )
     congress_lookback_days = models.IntegerField(

@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib import messages
 
-from .models import Signal, StrategyConfig
+from .models import BacktestRun, Signal, StrategyConfig
 
 _PRESETS = {
     'conservative': dict(
@@ -63,8 +63,15 @@ class StrategyConfigAdmin(admin.ModelAdmin):
 
 @admin.register(Signal)
 class SignalAdmin(admin.ModelAdmin):
-    list_display = ('symbol', 'direction', 'confidence', 'acted_on', 'blocked_reason', 'created_at')
-    list_filter = ('direction', 'acted_on')
+    list_display = ('symbol', 'direction', 'confidence', 'acted_on', 'outcome', 'blocked_reason', 'created_at')
+    list_filter = ('direction', 'acted_on', 'outcome')
     search_fields = ('symbol',)
     ordering = ('-created_at',)
-    readonly_fields = ('features',)
+    readonly_fields = ('features', 'created_at')
+
+
+@admin.register(BacktestRun)
+class BacktestRunAdmin(admin.ModelAdmin):
+    list_display = ('run_id', 'total_return_pct', 'sharpe_ratio', 'max_drawdown_pct', 'win_rate_pct', 'total_trades', 'created_at')
+    ordering = ('-created_at',)
+    readonly_fields = ('run_id', 'created_at')

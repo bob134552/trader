@@ -13,6 +13,18 @@ class StrategyConfigForm(forms.ModelForm):
         }),
         help_text='E.g. AAPL, TSLA, MSFT — or leave empty to trade the full universe.',
     )
+    congress_politicians_text = forms.CharField(
+        label='Politicians to track',
+        required=False,
+        widget=forms.Textarea(attrs={
+            'class': 'w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 '
+                     'text-sm text-white placeholder-zinc-500 focus:outline-none '
+                     'focus:ring-2 focus:ring-indigo-500',
+            'rows': 2,
+            'placeholder': 'One name per line, e.g.\nNancy Pelosi',
+        }),
+        help_text='One politician name per line. Leave empty to track all.',
+    )
 
     class Meta:
         model = StrategyConfig
@@ -36,7 +48,6 @@ class StrategyConfigForm(forms.ModelForm):
             'shadow_mode',
             # Phase 7
             'congress_mode',
-            'congress_politicians',
             'congress_lookback_days',
         ]
         _checkbox = {'class': 'h-4 w-4 rounded border-zinc-600 bg-zinc-800 text-indigo-500 focus:ring-indigo-500'}
@@ -55,13 +66,6 @@ class StrategyConfigForm(forms.ModelForm):
             'max_total_short_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '5'}),
             'shadow_mode': forms.CheckboxInput(attrs=_checkbox),
             'congress_mode': forms.CheckboxInput(attrs=_checkbox),
-            'congress_politicians': forms.Textarea(attrs={
-                'class': 'w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 '
-                         'text-sm text-white placeholder-zinc-500 focus:outline-none '
-                         'focus:ring-2 focus:ring-indigo-500',
-                'rows': 2,
-                'placeholder': 'One name per line, e.g.\nNancy Pelosi',
-            }),
             'congress_lookback_days': forms.NumberInput(attrs={'class': 'input-field', 'step': '1', 'min': '1'}),
         }
         labels = {
@@ -79,7 +83,6 @@ class StrategyConfigForm(forms.ModelForm):
             'max_total_short_pct': 'Max total short exposure (%)',
             'shadow_mode': 'Shadow / paper mode',
             'congress_mode': 'Congress mode (Pelosi mode)',
-            'congress_politicians': 'Politicians to track',
             'congress_lookback_days': 'Congress lookback (days)',
         }
 
@@ -90,7 +93,7 @@ class StrategyConfigForm(forms.ModelForm):
             self.fields['watchlist_text'].initial = ', '.join(self.instance.watchlist)
         # Render congress_politicians list as newline-separated text.
         if self.instance and self.instance.congress_politicians:
-            self.fields['congress_politicians'].initial = '\n'.join(self.instance.congress_politicians)
+            self.fields['congress_politicians_text'].initial = '\n'.join(self.instance.congress_politicians)
         # Apply consistent styling to number inputs.
         _num_class = (
             'w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 '
@@ -114,10 +117,8 @@ class StrategyConfigForm(forms.ModelForm):
         instance = super().save(commit=False)
         instance.watchlist = self.cleaned_data['watchlist_text']
         # Parse the politicians textarea back to a list.
-        raw_pol = self.cleaned_data.get('congress_politicians', '')
-        if isinstance(raw_pol, list):
-            instance.congress_politicians = raw_pol
-        elif raw_pol:
+        raw_pol = self.cleaned_data.get('congress_politicians_text', '')
+        if raw_pol:
             instance.congress_politicians = [
                 p.strip() for p in raw_pol.replace(',', '\n').splitlines() if p.strip()
             ]
