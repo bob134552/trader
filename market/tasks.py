@@ -79,7 +79,7 @@ def sync_congress_trades():
 
         from market.models import CongressTrade
 
-        api_key = getattr(settings, 'QUIVER_API_KEY', None)
+        api_key = os.environ.get('QUIVER_API_KEY') or getattr(settings, 'QUIVER_API_KEY', None)
         if not api_key:
             logger.warning('sync_congress_trades: QUIVER_API_KEY not set; skipping')
             return
