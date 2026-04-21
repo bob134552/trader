@@ -61,6 +61,9 @@ def sync_positions_and_snapshot():
                 },
             )
 
+        # Phase 4b: check take-profit levels for each open position.
+        _check_take_profit_levels(client)
+
         daily_pnl = float(account.equity or 0) - float(account.last_equity or 0)
         PortfolioSnapshot.objects.create(
             cash=float(account.cash),
@@ -175,6 +178,126 @@ def _poll_pending_orders(client) -> None:
                 order_record.broker_order_id,
                 order_record.symbol,
             )
+
+        elif broker_status == 'new':
+            # Phase 4a: cancel stale limit orders older than 30 minutes and
+            # resubmit as market orders to ensure execution.
+            try:
+                from strategy.risk import get_active_config
+                cfg = get_active_config()
+                if cfg.use_limit_orders and order_record.created_at:
+                    import datetime
+                    age = datetime.datetime.now(datetime.timezone.utc) - order_record.created_at
+                    if age.total_seconds() > 1800:
+                        try:
+                            client.cancel_order_by_id(order_record.broker_order_id)
+                            order_record.status = Order.CANCELLED
+                            order_record.save(update_fields=['status', 'updated_at'])
+                            logger.info(
+                                'Cancelled stale limit order %s for %s (age=%ds)',
+                                order_record.broker_order_id, order_record.symbol,
+                                int(age.total_seconds()),
+                            )
+                            # Resubmit as market order.
+                            from alpaca.trading.enums import OrderSide as AlpacaSide, TimeInForce
+                            from alpaca.trading.requests import MarketOrderRequest
+
+                            broker_side = (
+                                AlpacaSide.BUY
+                                if order_record.side == Order.BUY
+                                else AlpacaSide.SELL
+                            )
+                            new_broker = client.submit_order(
+                                MarketOrderRequest(
+                                    symbol=order_record.symbol,
+                                    qty=int(order_record.qty),
+                                    side=broker_side,
+                                    time_in_force=TimeInForce.DAY,
+                                )
+                            )
+                            from orders.models import Order as _Order
+                            _Order.objects.create(
+                                signal=order_record.signal,
+                                symbol=order_record.symbol,
+                                side=order_record.side,
+                                qty=order_record.qty,
+                                status=_Order.PENDING,
+                                broker_order_id=str(new_broker.id),
+                                blocked_reason='Resubmitted as market after stale limit',
+                            )
+                            logger.info(
+                                'Resubmitted stale limit as market order for %s',
+                                order_record.symbol,
+                            )
+                        except Exception:
+                            logger.warning(
+                                'Failed to cancel/resubmit stale limit order %s',
+                                order_record.broker_order_id, exc_info=True,
+                            )
+            except Exception:
+                pass
+
+
+def _check_take_profit_levels(client) -> None:
+    """
+    Phase 4b: scan all open positions for unrealised P&L that exceeds a
+    configured take-profit level and submit a partial (50%) or full close.
+
+    tp1_hit:  first level triggered → close 50% of position
+    tp2_hit:  second level triggered → close remaining position
+    """
+    try:
+        from strategy.risk import get_active_config
+        cfg = get_active_config()
+
+        tp1 = float(cfg.take_profit_1_pct)
+        tp2 = float(cfg.take_profit_2_pct)
+
+        if tp1 <= 0 and tp2 <= 0:
+            return
+
+        from orders.executor import close_position_for_reversal
+        from orders.models import Position
+
+        for position in Position.objects.all():
+            entry = float(position.avg_entry_price)
+            if entry <= 0:
+                continue
+            current = float(position.current_price)
+            pnl_pct = (current - entry) / entry * 100
+            full_qty = abs(int(float(position.qty)))
+
+            # TP2 takes priority: close the rest once both levels are done.
+            if tp2 > 0 and position.tp1_hit and not position.tp2_hit and pnl_pct >= tp2:
+                close_position_for_reversal(
+                    symbol=position.symbol,
+                    existing_position=position,
+                    qty=full_qty,
+                )
+                position.tp2_hit = True
+                position.save(update_fields=['tp2_hit'])
+                logger.info(
+                    'TP2 triggered for %s: P&L=%.2f%% >= %.2f%%; closing remaining %d shares',
+                    position.symbol, pnl_pct, tp2, full_qty,
+                )
+                continue
+
+            if tp1 > 0 and not position.tp1_hit and pnl_pct >= tp1:
+                half_qty = max(1, full_qty // 2)
+                close_position_for_reversal(
+                    symbol=position.symbol,
+                    existing_position=position,
+                    qty=half_qty,
+                )
+                position.tp1_hit = True
+                position.save(update_fields=['tp1_hit'])
+                logger.info(
+                    'TP1 triggered for %s: P&L=%.2f%% >= %.2f%%; closing %d of %d shares',
+                    position.symbol, pnl_pct, tp1, half_qty, full_qty,
+                )
+
+    except Exception:
+        logger.exception('_check_take_profit_levels failed')
 
 
 def _submit_trailing_stop(
@@ -307,3 +430,13 @@ def _record_signal_outcomes(closed_symbols: list[str]) -> None:
             'Signal %d (%s %s) closed as %s (entry=%.4f exit=%.4f)',
             signal.pk, symbol, signal.direction, outcome, entry, exit_,
         )
+
+        # Increment the outcome counter so retrain can be triggered once
+        # enough new feedback has accumulated.
+        try:
+            from strategy.risk import get_active_config
+            cfg = get_active_config()
+            cfg.outcomes_since_retrain = (cfg.outcomes_since_retrain or 0) + 1
+            cfg.save(update_fields=['outcomes_since_retrain'])
+        except Exception:
+            pass

@@ -7,7 +7,23 @@
 {% endblock %}
 
 {% block content %}
-<h1 class="text-xl font-semibold mb-6">Portfolio Overview</h1>
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-xl font-semibold">Portfolio Overview</h1>
+  {% if current_regime %}
+  <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold
+    {% if current_regime == 'low' %}bg-green-900 text-green-300
+    {% elif current_regime == 'normal' %}bg-blue-900 text-blue-300
+    {% elif current_regime == 'high' %}bg-yellow-900 text-yellow-300
+    {% else %}bg-red-900 text-red-300{% endif %}">
+    <span class="h-1.5 w-1.5 rounded-full
+      {% if current_regime == 'low' %}bg-green-400
+      {% elif current_regime == 'normal' %}bg-blue-400
+      {% elif current_regime == 'high' %}bg-yellow-400
+      {% else %}bg-red-400{% endif %}"></span>
+    VIX {{ vix_close|floatformat:1 }} &mdash; {{ current_regime|upper }} regime
+  </span>
+  {% endif %}
+</div>
 
 <!-- Stats cards — auto-refresh every 180 s via HTMX -->
 <div id="portfolio-stats"

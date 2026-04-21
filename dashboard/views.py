@@ -85,11 +85,19 @@ def _pnl_by_symbol() -> str:
 
 @login_required
 def home(request):
+    import datetime
+    from market.models import MarketRegime
+
     snapshot = PortfolioSnapshot.objects.first()
     ticker_filter = request.GET.get('ticker', '').upper().strip()
     articles_qs = NewsArticle.objects.all()
     if ticker_filter:
         articles_qs = articles_qs.filter(tickers__contains=ticker_filter)
+
+    regime_obj = MarketRegime.objects.filter(date=datetime.date.today()).first()
+    current_regime = regime_obj.regime if regime_obj else None
+    vix_close = regime_obj.vix_close if regime_obj else None
+
     context = {
         'snapshot': snapshot,
         'ticker_filter': ticker_filter,
@@ -97,6 +105,8 @@ def home(request):
         'model_info': _model_info(),
         'performance_stats': _performance_stats(),
         'pnl_by_symbol_json': _pnl_by_symbol(),
+        'current_regime': current_regime,
+        'vix_close': vix_close,
     }
     return render(request, 'dashboard/home.html', context)
 

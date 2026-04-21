@@ -69,10 +69,15 @@
           {{ signal.blocked_reason|default:"—" }}
         </td>
         <td class="px-4 py-3 text-zinc-500 text-xs max-w-xs truncate">
-          {% if signal.features %}
+          {% if signal.features.shap_top3 %}
+            {% for item in signal.features.shap_top3 %}
+              <span class="{% if item.shap >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+                {{ item.feature }} ({{ item.shap|floatformat:4 }})
+              </span>{% if not forloop.last %}<span class="text-zinc-600">&nbsp;|&nbsp;</span>{% endif %}
+            {% endfor %}
+          {% elif signal.features %}
             RSI: {{ signal.features.RSI_14|floatformat:1 }}
             &nbsp;|&nbsp;MACD: {{ signal.features.MACD_12_26_9|floatformat:3 }}
-            &nbsp;|&nbsp;BBP: {{ signal.features.BBP_20_2.0|floatformat:2 }}
           {% else %}—{% endif %}
         </td>
       </tr>

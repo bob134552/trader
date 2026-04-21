@@ -11,7 +11,7 @@ import os
 
 from alpaca.trading import TradingClient
 from alpaca.trading.enums import OrderSide, TimeInForce
-from alpaca.trading.requests import MarketOrderRequest
+from alpaca.trading.requests import LimitOrderRequest, MarketOrderRequest
 
 from orders.models import Order, PortfolioSnapshot, Position
 from strategy.models import Signal
@@ -21,13 +21,24 @@ logger = logging.getLogger(__name__)
 _trading_client: TradingClient | None = None
 
 
-def _get_trading_client() -> TradingClient:
+def _get_trading_client(force_paper: bool = False) -> TradingClient:
     global _trading_client
+    # Reset cached client if shadow mode state may have changed.
+    # Shadow mode forces paper=True regardless of ALPACA_PAPER env var.
+    api_key = os.environ['ALPACA_API_KEY']
+    secret_key = os.environ['ALPACA_SECRET_KEY']
+    paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
+    if not paper and not force_paper:
+        try:
+            from strategy.risk import get_active_config
+            cfg = get_active_config()
+            if cfg.shadow_mode:
+                force_paper = True
+        except Exception:
+            pass
+    use_paper = paper or force_paper
     if _trading_client is None:
-        api_key = os.environ['ALPACA_API_KEY']
-        secret_key = os.environ['ALPACA_SECRET_KEY']
-        paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
-        _trading_client = TradingClient(api_key, secret_key, paper=paper)
+        _trading_client = TradingClient(api_key, secret_key, paper=use_paper)
     return _trading_client
 
 
@@ -108,14 +119,45 @@ def execute_signal(
 
     try:
         client = _get_trading_client()
-        broker_order = client.submit_order(
-            MarketOrderRequest(
-                symbol=signal.symbol,
-                qty=qty,
-                side=side,
-                time_in_force=TimeInForce.DAY,
+
+        # Phase 4a: use limit orders if configured.
+        use_limit = False
+        limit_price = None
+        try:
+            from strategy.risk import get_active_config
+            cfg = get_active_config()
+            if cfg.use_limit_orders:
+                from market.services.alpaca import get_latest_price
+                current_price = get_latest_price(signal.symbol)
+                if current_price and current_price > 0:
+                    slippage = float(cfg.limit_slippage_pct) / 100
+                    if side == OrderSide.BUY:
+                        limit_price = round(current_price * (1 + slippage), 2)
+                    else:
+                        limit_price = round(current_price * (1 - slippage), 2)
+                    use_limit = True
+        except Exception:
+            pass
+
+        if use_limit and limit_price:
+            broker_order = client.submit_order(
+                LimitOrderRequest(
+                    symbol=signal.symbol,
+                    qty=qty,
+                    side=side,
+                    limit_price=limit_price,
+                    time_in_force=TimeInForce.DAY,
+                )
             )
-        )
+        else:
+            broker_order = client.submit_order(
+                MarketOrderRequest(
+                    symbol=signal.symbol,
+                    qty=qty,
+                    side=side,
+                    time_in_force=TimeInForce.DAY,
+                )
+            )
         order_record.broker_order_id = str(broker_order.id)
         # Leave as PENDING: market orders fill asynchronously at execution.
         # A separate polling task or broker webhook should update to FILLED
@@ -139,15 +181,22 @@ def execute_signal(
     return order_record
 
 
-def close_position_for_reversal(symbol: str, existing_position: Position) -> Order | None:
+def close_position_for_reversal(
+    symbol: str,
+    existing_position: Position,
+    qty: int | None = None,
+) -> Order | None:
     """
-    Close an existing position because the model has flipped direction.
+    Close an existing position (fully or partially) by submitting a market order.
 
-    Submits a market order on the opposite side to fully exit the position,
-    then removes the Position record so the incoming signal can enter fresh.
+    When qty is None the entire position is closed (reversal). Pass an explicit
+    qty for partial take-profit exits (Phase 4b). The Position record is only
+    deleted when the full qty is closed.
     Returns the Order record on success, or None if the close failed.
     """
-    qty = abs(int(float(existing_position.qty)))
+    full_qty = abs(int(float(existing_position.qty)))
+    qty = qty if qty is not None else full_qty
+    qty = min(qty, full_qty)  # never exceed actual holding
     if qty < 1:
         return None
 

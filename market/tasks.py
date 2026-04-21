@@ -14,6 +14,180 @@ from market.models import Symbol
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
+# VIX regime sync
+# ---------------------------------------------------------------------------
+
+def sync_vix_daily():
+    """
+    Fetch the latest VIX close from Yahoo Finance, classify the regime, and
+    upsert a MarketRegime record for today.
+
+    Regime thresholds:
+      low:     VIX < 15
+      normal:  15 <= VIX < 25
+      high:    25 <= VIX < 35
+      extreme: VIX >= 35
+    """
+    try:
+        import yfinance as yf
+        from market.models import MarketRegime
+
+        ticker = yf.Ticker('^VIX')
+        hist = ticker.history(period='2d')
+        if hist.empty:
+            logger.warning('sync_vix_daily: no data returned from yfinance for ^VIX')
+            return
+
+        vix_close = float(hist['Close'].iloc[-1])
+        today = date.today()
+
+        if vix_close < 15:
+            regime = MarketRegime.LOW
+        elif vix_close < 25:
+            regime = MarketRegime.NORMAL
+        elif vix_close < 35:
+            regime = MarketRegime.HIGH
+        else:
+            regime = MarketRegime.EXTREME
+
+        obj, created = MarketRegime.objects.update_or_create(
+            date=today,
+            defaults={'vix_close': vix_close, 'regime': regime},
+        )
+        action = 'Created' if created else 'Updated'
+        logger.info('%s MarketRegime: %s VIX=%.2f regime=%s', action, today, vix_close, regime)
+    except ImportError:
+        logger.warning('sync_vix_daily: yfinance not installed; skipping')
+    except Exception:
+        logger.exception('sync_vix_daily failed')
+
+
+# ---------------------------------------------------------------------------
+# Congressional trade sync
+# ---------------------------------------------------------------------------
+
+def sync_congress_trades():
+    """
+    Pull recent congressional trades from QuiverQuant for every active symbol
+    and upsert CongressTrade records. Records older than 90 days are pruned.
+
+    Requires QUIVER_API_KEY in settings/env.
+    """
+    try:
+        import requests
+        from django.conf import settings
+
+        from market.models import CongressTrade
+
+        api_key = getattr(settings, 'QUIVER_API_KEY', None)
+        if not api_key:
+            logger.warning('sync_congress_trades: QUIVER_API_KEY not set; skipping')
+            return
+
+        headers = {
+            'Accept': 'application/json',
+            'Authorization': f'Token {api_key}',
+        }
+        base_url = 'https://api.quiverquant.com/beta/live/congresstrading'
+        tickers = list(Symbol.objects.filter(active=True).values_list('ticker', flat=True))
+
+        created_count = 0
+        skipped_count = 0
+
+        for ticker in tickers:
+            try:
+                url = f'{base_url}/{ticker}'
+                resp = requests.get(url, headers=headers, timeout=15)
+                if resp.status_code == 404:
+                    continue
+                if not resp.ok:
+                    logger.warning('sync_congress_trades: %s returned HTTP %d', ticker, resp.status_code)
+                    continue
+
+                records = resp.json()
+                if not isinstance(records, list):
+                    continue
+
+                for rec in records:
+                    try:
+                        raw_type = (rec.get('Transaction') or '').lower()
+                        if raw_type in ('purchase', 'buy'):
+                            trade_type = CongressTrade.PURCHASE
+                        elif 'sale' in raw_type or raw_type == 'sell':
+                            trade_type = CongressTrade.SALE
+                        else:
+                            trade_type = CongressTrade.EXCHANGE
+
+                        politician = rec.get('Representative') or rec.get('Senator') or ''
+                        tx_date_raw = rec.get('TransactionDate') or rec.get('Date') or ''
+                        disc_date_raw = rec.get('DisclosureDate') or tx_date_raw
+
+                        from datetime import datetime as _dt
+
+                        def _parse(s):
+                            for fmt in ('%Y-%m-%d', '%m/%d/%Y', '%Y-%m-%dT%H:%M:%S'):
+                                try:
+                                    return _dt.strptime(s[:10], fmt).date()
+                                except ValueError:
+                                    continue
+                            return date.today()
+
+                        tx_date = _parse(tx_date_raw)
+                        disc_date = _parse(disc_date_raw)
+
+                        # Stable external ID from key fields.
+                        ext_id = f'{politician}|{ticker}|{trade_type}|{tx_date}'
+
+                        # Parse amount range e.g. "$1,001 - $15,000".
+                        amount_str = rec.get('Amount') or ''
+                        parts = amount_str.replace('$', '').replace(',', '').split('-')
+
+                        def _money(s):
+                            try:
+                                return int(float(s.strip()))
+                            except (ValueError, AttributeError):
+                                return 0
+
+                        amount_low = _money(parts[0]) if parts else 0
+                        amount_high = _money(parts[1]) if len(parts) > 1 else amount_low
+
+                        _, was_created = CongressTrade.objects.get_or_create(
+                            external_id=ext_id,
+                            defaults={
+                                'politician': politician,
+                                'ticker': ticker,
+                                'trade_type': trade_type,
+                                'amount_low': amount_low,
+                                'amount_high': amount_high,
+                                'transaction_date': tx_date,
+                                'disclosure_date': disc_date,
+                            },
+                        )
+                        if was_created:
+                            created_count += 1
+                        else:
+                            skipped_count += 1
+                    except Exception:
+                        logger.debug(
+                            'sync_congress_trades: error parsing record for %s', ticker, exc_info=True
+                        )
+
+            except Exception:
+                logger.debug('sync_congress_trades: request failed for %s', ticker, exc_info=True)
+
+        logger.info('sync_congress_trades: created=%d skipped=%d', created_count, skipped_count)
+
+        # Prune stale records older than 90 days.
+        cutoff = date.today() - timedelta(days=90)
+        deleted, _ = CongressTrade.objects.filter(transaction_date__lt=cutoff).delete()
+        if deleted:
+            logger.info('sync_congress_trades: pruned %d records older than 90 days', deleted)
+
+    except Exception:
+        logger.exception('sync_congress_trades failed')
+
+
+# ---------------------------------------------------------------------------
 # Sentiment scoring helpers
 # ---------------------------------------------------------------------------
 _finbert_pipeline = None

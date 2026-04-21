@@ -58,7 +58,7 @@ def start():
         # The child process (RUN_MAIN=true) will start it.
         return
 
-    from market.tasks import sync_bars, sync_hourly_bars, sync_news_sentiment
+    from market.tasks import sync_bars, sync_hourly_bars, sync_news_sentiment, sync_vix_daily, sync_congress_trades
     from orders.tasks import sync_positions_and_snapshot
     from strategy.tasks import (
         generate_and_route_signals,
@@ -106,9 +106,35 @@ def start():
     )
 
     scheduler.add_job(
+        sync_vix_daily,
+        CronTrigger(day_of_week='mon-fri', hour=9, minute=31, timezone=NY_TZ),
+        id='sync_vix_daily',
+        replace_existing=True,
+        misfire_grace_time=300,
+    )
+
+    scheduler.add_job(
+        sync_congress_trades,
+        CronTrigger(day_of_week='mon-fri', hour=9, minute=33, timezone=NY_TZ),
+        id='sync_congress_trades',
+        replace_existing=True,
+        misfire_grace_time=300,
+    )
+
+    scheduler.add_job(
         generate_and_route_signals,
         CronTrigger(day_of_week='mon-fri', hour=9, minute=37, timezone=NY_TZ),
         id='generate_and_route_signals',
+        replace_existing=True,
+        misfire_grace_time=300,
+    )
+
+    # Midday re-scan: run the same signal function a second time so intraday
+    # momentum changes (hourly bars, updated sentiment) get a chance to act.
+    scheduler.add_job(
+        generate_and_route_signals,
+        CronTrigger(day_of_week='mon-fri', hour=12, minute=30, timezone=NY_TZ),
+        id='generate_and_route_signals_midday',
         replace_existing=True,
         misfire_grace_time=300,
     )

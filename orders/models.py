@@ -49,6 +49,8 @@ class Position(models.Model):
     avg_entry_price = models.DecimalField(max_digits=12, decimal_places=4)
     current_price = models.DecimalField(max_digits=12, decimal_places=4, default=0)
     unrealized_pnl = models.DecimalField(max_digits=12, decimal_places=4, default=0)
+    tp1_hit = models.BooleanField(default=False, help_text='First take-profit level has been triggered.')
+    tp2_hit = models.BooleanField(default=False, help_text='Second take-profit level has been triggered.')
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):

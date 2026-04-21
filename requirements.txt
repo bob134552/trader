@@ -28,6 +28,7 @@ joblib==1.5.3
 jsonpath==0.82.2
 lib-pybroker==1.2.12
 lightgbm==4.6.0
+shap>=0.46
 llvmlite==0.47.0
 lxml==6.0.4
 markdown-it-py==4.0.0

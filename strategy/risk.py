@@ -39,6 +39,7 @@ class RiskEngine:
             self._check_symbol_in_watchlist(signal)
             self._check_daily_loss_cap(snapshot)
             self._check_position_size(signal, snapshot)
+            self._check_total_exposure(signal, snapshot)
             self._check_max_open_positions()
         except RiskVeto as exc:
             reason = str(exc)
@@ -124,6 +125,42 @@ class RiskEngine:
             raise RiskVeto(
                 f'Max open positions reached: {current}/{max_pos}'
             )
+
+    def _check_total_exposure(self, signal: Signal, snapshot: PortfolioSnapshot):
+        """
+        Phase 5: prevent new trades when overall long or short exposure would
+        exceed the configured portfolio-level cap.
+        """
+        equity = float(snapshot.equity)
+        if equity <= 0:
+            return
+
+        positions = Position.objects.all()
+        total_long = sum(
+            float(p.qty) * float(p.current_price)
+            for p in positions
+            if float(p.qty) > 0
+        )
+        total_short = sum(
+            abs(float(p.qty)) * float(p.current_price)
+            for p in positions
+            if float(p.qty) < 0
+        )
+
+        if signal.direction == Signal.LONG:
+            long_pct = (total_long / equity) * 100
+            max_long = float(self.config.max_total_long_pct)
+            if long_pct >= max_long:
+                raise RiskVeto(
+                    f'Total long exposure {long_pct:.1f}% >= cap {max_long:.1f}%'
+                )
+        elif signal.direction == Signal.SHORT:
+            short_pct = (total_short / equity) * 100
+            max_short = float(self.config.max_total_short_pct)
+            if short_pct >= max_short:
+                raise RiskVeto(
+                    f'Total short exposure {short_pct:.1f}% >= cap {max_short:.1f}%'
+                )
 
 
 def get_active_config() -> StrategyConfig:

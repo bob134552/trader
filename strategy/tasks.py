@@ -64,6 +64,40 @@ def _get_today_sentiment(ticker: str) -> float | None:
         return None
 
 
+def _get_congress_signal(ticker: str, config) -> str | None:
+    """
+    Return 'buy', 'sell', or None based on the most recent CongressTrade
+    within config.congress_lookback_days for the configured politicians.
+
+    Trade type logic:
+      PURCHASE → 'buy'
+      SALE     → 'sell'
+      EXCHANGE → ignored (structural, not directional)
+    """
+    import datetime
+    from market.models import CongressTrade
+
+    cutoff = datetime.date.today() - datetime.timedelta(days=config.congress_lookback_days)
+    politicians = [p.strip() for p in (config.congress_politicians or [])]
+    if not politicians:
+        return None
+
+    trade = (
+        CongressTrade.objects
+        .filter(
+            ticker=ticker,
+            politician__in=politicians,
+            transaction_date__gte=cutoff,
+            trade_type__in=['purchase', 'sale'],
+        )
+        .order_by('-transaction_date', '-amount_high')
+        .first()
+    )
+    if trade is None:
+        return None
+    return 'buy' if trade.trade_type == 'purchase' else 'sell'
+
+
 def generate_and_route_signals():
     """
     For every active symbol (or watchlist subset if configured):
@@ -82,7 +116,6 @@ def generate_and_route_signals():
     from strategy.agent import load_model, predict
     from strategy.models import Signal
     from strategy.risk import RiskEngine, get_active_config
-
     try:
         config = get_active_config()
 
@@ -121,6 +154,21 @@ def generate_and_route_signals():
     except Exception:
         pass
 
+    # Regime gate — fetch today's VIX regime once for the whole ticker loop.
+    import datetime as _dt
+    from market.models import MarketRegime
+    regime_obj = MarketRegime.objects.filter(date=_dt.date.today()).first()
+    current_regime = regime_obj.regime if regime_obj else 'normal'
+    regime_max_position_pct = float(config.max_position_pct)
+    regime_min_confidence_boost = 0.0
+    if current_regime == 'extreme':
+        regime_max_position_pct = regime_max_position_pct / 2
+        logger.info('VIX extreme regime: halving max_position_pct to %.2f%%', regime_max_position_pct)
+    elif current_regime == 'high':
+        regime_max_position_pct = regime_max_position_pct / 2
+        regime_min_confidence_boost = 10.0
+        logger.info('VIX high regime: halving position size, +10%% confidence required')
+
     risk_engine = RiskEngine(config)
 
     for ticker in tickers:
@@ -132,7 +180,37 @@ def generate_and_route_signals():
                 logger.info('Insufficient bars for %s; skipping', ticker)
                 continue
 
-            result = predict(df, model=model, spy_returns=spy_returns)
+            # Fetch hourly bars for intraday features (None if unavailable).
+            from market.models import Bar
+            hourly_df = bars_as_dataframe(ticker, timeframe=Bar.TIMEFRAME_1H)
+
+            result = predict(df, model=model, spy_returns=spy_returns, hourly_df=hourly_df)
+
+            # --- Regime gate ---
+            # In extreme VIX: skip all LONG signals entirely.
+            if current_regime == 'extreme' and result['direction'] == Signal.LONG:
+                logger.info('%s: LONG suppressed — VIX extreme regime', ticker)
+                continue
+            # In high VIX: require extra confidence.
+            if current_regime in ('extreme', 'high') and regime_min_confidence_boost > 0:
+                required = float(config.min_confidence) + regime_min_confidence_boost
+                if result['confidence'] < required and result['direction'] != Signal.HOLD:
+                    logger.info(
+                        '%s: signal suppressed — regime requires %.1f%% confidence, got %.1f%%',
+                        ticker, required, result['confidence'],
+                    )
+                    continue
+
+            # --- Congress mode gate ---
+            if config.congress_mode:
+                congress_signal = _get_congress_signal(ticker, config)
+                if congress_signal is not None:
+                    if congress_signal == 'buy' and result['direction'] == Signal.SHORT:
+                        logger.info('%s: SHORT suppressed — congress BUY alignment', ticker)
+                        result = {**result, 'direction': Signal.HOLD}
+                    elif congress_signal == 'sell' and result['direction'] == Signal.LONG:
+                        logger.info('%s: LONG suppressed — congress SELL alignment', ticker)
+                        result = {**result, 'direction': Signal.HOLD}
 
             # --- News sentiment gate ---
             # If today's sentiment is strongly negative and the model says LONG,
@@ -185,7 +263,11 @@ def generate_and_route_signals():
                 symbol=ticker,
                 direction=result['direction'],
                 confidence=result['confidence'],
-                features={**result['features'], 'sentiment_score': sentiment_score},
+                features={
+                    **result['features'],
+                    'sentiment_score': sentiment_score,
+                    'shap_top3': result.get('shap_top3', []),
+                },
             )
 
             approved, reason = risk_engine.check(signal, snapshot)
@@ -205,7 +287,7 @@ def generate_and_route_signals():
                 )
                 continue
 
-            execute_signal(signal, snapshot, float(config.max_position_pct), signal.confidence)
+            execute_signal(signal, snapshot, regime_max_position_pct, signal.confidence)
 
         except Exception:
             logger.exception('Error processing signal for %s', ticker)
@@ -315,10 +397,12 @@ def retrain_model():
 
     from django.conf import settings
 
+    from strategy.risk import get_active_config
+
     logger.info('Starting weekly model retrain...')
     try:
         result = subprocess.run(
-            [sys.executable, 'manage.py', 'train_model'],
+            [sys.executable, 'manage.py', 'train_model', '--outcome-weights'],
             cwd=str(settings.BASE_DIR),
             capture_output=True,
             text=True,
@@ -326,6 +410,13 @@ def retrain_model():
         )
         if result.returncode == 0:
             logger.info('Weekly retrain completed:\n%s', result.stdout[-3000:])
+            # Reset the outcome counter now that we've incorporated recent outcomes.
+            try:
+                config = get_active_config()
+                config.outcomes_since_retrain = 0
+                config.save(update_fields=['outcomes_since_retrain'])
+            except Exception:
+                logger.warning('Could not reset outcomes_since_retrain after retrain')
         else:
             logger.error(
                 'Weekly retrain exited with code %d:\n%s',

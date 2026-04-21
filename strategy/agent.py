@@ -73,6 +73,11 @@ LABEL_THRESHOLD = 0.0075  # 0.75 %
 # model to show a meaningful directional lean before emitting a signal.
 SIGNAL_THRESHOLD = 0.30
 
+# How many days back to look when boosting weights of confirmed winning signals.
+OUTCOME_WEIGHT_DAYS = 90
+# Weight multiplier for recent winning signals vs all other rows.
+OUTCOME_WIN_WEIGHT = 1.5
+
 LGB_PARAMS = {
     'objective': 'multiclass',
     'num_class': 3,           # 0=SHORT, 1=HOLD, 2=LONG
@@ -102,7 +107,53 @@ def _build_labels(df: pd.DataFrame) -> pd.Series:
     return labels
 
 
-def train(df: pd.DataFrame, num_boost_round: int = 500, raw: bool = True) -> lgb.Booster:
+def _build_outcome_weights(df: pd.DataFrame) -> np.ndarray:
+    """
+    Build a sample-weight array aligned to df's index.
+
+    Rows whose date matches a recent winning Signal (within OUTCOME_WEIGHT_DAYS)
+    are boosted to OUTCOME_WIN_WEIGHT; all others get weight 1.0. This lets the
+    model pay slightly more attention to market conditions that historically led
+    to confirmed profitable trades.
+
+    Requires Django ORM access; gracefully falls back to all-ones if unavailable.
+    """
+    weights = np.ones(len(df), dtype=np.float32)
+    try:
+        import datetime
+
+        import django
+        django.setup()  # no-op if already initialised
+        from strategy.models import Signal
+
+        cutoff = datetime.date.today() - datetime.timedelta(days=OUTCOME_WEIGHT_DAYS)
+        win_signals = Signal.objects.filter(
+            outcome=Signal.WIN,
+            created_at__date__gte=cutoff,
+        ).values_list('created_at', flat=True)
+
+        # Build a set of dates that had a winning signal.
+        win_dates = {dt.date() for dt in win_signals}
+        if win_dates and hasattr(df.index, 'date'):
+            for i, ts in enumerate(df.index):
+                date = ts.date() if hasattr(ts, 'date') else ts
+                if date in win_dates:
+                    weights[i] = OUTCOME_WIN_WEIGHT
+            logger.info(
+                'Outcome weights: boosted %d rows matching %d win dates',
+                int((weights > 1.0).sum()), len(win_dates),
+            )
+    except Exception:
+        logger.debug('Could not build outcome weights; using uniform weights', exc_info=True)
+    return weights
+
+
+def train(
+    df: pd.DataFrame,
+    num_boost_round: int = 500,
+    raw: bool = True,
+    use_outcome_weights: bool = False,
+) -> lgb.Booster:
     """
     Train a LightGBM model on the provided DataFrame.
 
@@ -112,6 +163,9 @@ def train(df: pd.DataFrame, num_boost_round: int = 500, raw: bool = True) -> lgb
             (use this when data from multiple symbols has already been processed
             per-symbol to avoid rolling windows crossing symbol boundaries).
         num_boost_round: Number of LightGBM boosting rounds.
+        use_outcome_weights: If True, boost the sample weight of recent winning
+            signals (within OUTCOME_WEIGHT_DAYS) to 1.5× so the model learns
+            from confirmed trades in addition to the full bar history.
 
     Returns:
         Trained lgb.Booster. Also saves to MODEL_PATH.
@@ -126,6 +180,11 @@ def train(df: pd.DataFrame, num_boost_round: int = 500, raw: bool = True) -> lgb
 
     X = df[FEATURE_COLS].values.astype(np.float32)
     y = df['label'].values
+
+    # Build sample weights from Signal outcome feedback.
+    weights: np.ndarray | None = None
+    if use_outcome_weights:
+        weights = _build_outcome_weights(df)
 
     # Record previous best val_loss for the regression gate below.
     prev_val_loss: float | None = None
@@ -145,7 +204,11 @@ def train(df: pd.DataFrame, num_boost_round: int = 500, raw: bool = True) -> lgb
     # Random splits leak future information across the time series.
     split = int(len(X) * 0.8)
     train_data = lgb.Dataset(
-        X[:split], label=y[:split], feature_name=FEATURE_COLS, free_raw_data=False,
+        X[:split],
+        label=y[:split],
+        weight=weights[:split] if weights is not None else None,
+        feature_name=FEATURE_COLS,
+        free_raw_data=False,
     )
     val_data = lgb.Dataset(X[split:], label=y[split:], reference=train_data)
 
@@ -224,6 +287,7 @@ def predict(
     df: pd.DataFrame,
     model: lgb.Booster | None = None,
     spy_returns: pd.Series | None = None,
+    hourly_df: pd.DataFrame | None = None,
 ) -> dict:
     """
     Generate a trading signal for the latest bar in df.
@@ -231,6 +295,7 @@ def predict(
     Args:
         df: OHLCV DataFrame with DatetimeIndex. Must have at least MIN_BARS rows.
         model: Pre-loaded Booster. Loads from disk if None.
+        hourly_df: Optional hourly OHLCV DataFrame for intraday features.
 
     Returns:
         dict with keys:
@@ -247,7 +312,7 @@ def predict(
         )
         return {'direction': 'HOLD', 'confidence': 0.0, 'features': {}}
 
-    df = add_indicators(df, spy_returns=spy_returns)
+    df = add_indicators(df, spy_returns=spy_returns, hourly_df=hourly_df)
     latest = df[FEATURE_COLS].iloc[-1]
 
     if latest.isna().any():
@@ -275,8 +340,36 @@ def predict(
         direction = 'HOLD'
         confidence = round(p_hold * 100, 2)
 
+    # Phase 6a: SHAP feature attribution.
+    # Compute top-3 features by absolute SHAP value for the winning class so
+    # traders can see what drove each signal.
+    shap_top3: list[dict] = []
+    try:
+        import shap
+        explainer = shap.TreeExplainer(model)
+        # shap_values shape: (n_classes, n_samples, n_features) for multiclass
+        shap_vals = explainer.shap_values(X)
+        if isinstance(shap_vals, list) and len(shap_vals) == 3:
+            class_idx = 2 if direction == 'LONG' else (0 if direction == 'SHORT' else 1)
+            row_shap = shap_vals[class_idx][0]  # shape: (n_features,)
+            # Pair each feature with its SHAP contribution and pick top 3.
+            pairs = sorted(
+                zip(FEATURE_COLS, row_shap.tolist()),
+                key=lambda t: abs(t[1]),
+                reverse=True,
+            )
+            shap_top3 = [
+                {'feature': f, 'shap': round(v, 6)}
+                for f, v in pairs[:3]
+            ]
+    except ImportError:
+        pass  # shap not installed; skip silently
+    except Exception:
+        logger.debug('SHAP computation failed', exc_info=True)
+
     return {
         'direction': direction,
         'confidence': confidence,
         'features': latest.to_dict(),
+        'shap_top3': shap_top3,
     }

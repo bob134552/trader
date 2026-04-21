@@ -14,6 +14,63 @@ class StrategyConfig(models.Model):
     auto_trade = models.BooleanField(default=False)
     enabled = models.BooleanField(default=True)
     trading_halted = models.BooleanField(default=False)
+
+    # Phase 2 — Outcome-weighted retraining
+    outcomes_since_retrain = models.IntegerField(
+        default=0,
+        help_text='Number of signal outcomes recorded since the last model retrain.',
+    )
+
+    # Phase 4a — Limit orders
+    use_limit_orders = models.BooleanField(
+        default=False,
+        help_text='Submit limit orders instead of market orders on entry.',
+    )
+    limit_slippage_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default='0.10',
+        help_text='How far above/below mid-price (%) to set the limit price.',
+    )
+
+    # Phase 4b — Partial take-profit exits
+    take_profit_1_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default='0.00',
+        help_text='Close 50% of position when unrealised gain reaches this % (0 = disabled).',
+    )
+    take_profit_2_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default='0.00',
+        help_text='Close remaining position when unrealised gain reaches this % (0 = disabled).',
+    )
+
+    # Phase 5 — Portfolio-level exposure cap
+    max_total_long_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default='80.00',
+        help_text='Max total long exposure as % of portfolio equity.',
+    )
+    max_total_short_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default='20.00',
+        help_text='Max total short exposure as % of portfolio equity.',
+    )
+
+    # Phase 6b — Shadow / paper mode
+    shadow_mode = models.BooleanField(
+        default=False,
+        help_text='If enabled, all orders are sent to the paper account regardless of env setting.',
+    )
+
+    # Phase 7 — Congressional trade tracking
+    congress_mode = models.BooleanField(
+        default=False,
+        help_text='Require a recent congressional purchase before taking a LONG signal.',
+    )
+    congress_politicians = models.JSONField(
+        default=list,
+        help_text='Politician names to track (empty list = all politicians).',
+    )
+    congress_lookback_days = models.IntegerField(
+        default=30,
+        help_text='Number of days back to look for a matching congressional trade.',
+    )
+
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
