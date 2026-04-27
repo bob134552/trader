@@ -42,7 +42,7 @@ class StrategyConfigAdmin(admin.ModelAdmin):
             'fields': ('name', 'enabled', 'auto_trade', 'watchlist'),
         }),
         ('Position & Loss Limits', {
-            'fields': ('max_position_pct', 'daily_loss_cap_pct', 'stop_loss_pct'),
+            'fields': ('max_position_pct', 'daily_loss_cap_pct', 'stop_loss_pct', 'max_open_positions'),
         }),
         ('Signal Filtering', {
             'fields': ('min_confidence',),

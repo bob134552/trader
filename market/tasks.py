@@ -2,7 +2,7 @@
 Scheduled task: sync daily bars for all active symbols from Alpaca.
 Runs once daily after market open (configured in config/scheduler.py).
 """
-
+import os
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # VIX regime sync
 # ---------------------------------------------------------------------------
+
 
 def sync_vix_daily():
     """
