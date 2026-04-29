@@ -1,0 +1,29 @@
+{
+  "val_loss": 0.981603470081298,
+  "trained_at": "2026-04-28T09:26:32.967037",
+  "num_rounds": 219,
+  "num_bars": 26555,
+  "feature_cols": [
+    "MACD_12_26_9",
+    "MACDh_12_26_9",
+    "MACDs_12_26_9",
+    "BBL_20_2.0",
+    "BBU_20_2.0",
+    "BBB_20_2.0",
+    "BBP_20_2.0",
+    "volume_ratio",
+    "return_1d",
+    "return_5d",
+    "return_20d",
+    "atr_14_pct",
+    "overnight_gap",
+    "hl_ratio",
+    "day_of_week",
+    "return_1d_vol_adj",
+    "rsi_extreme",
+    "spy_relative",
+    "hourly_return_3",
+    "hourly_rsi",
+    "hourly_volume_ratio"
+  ]
+}

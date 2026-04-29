@@ -402,7 +402,7 @@ def retrain_model():
     logger.info('Starting weekly model retrain...')
     try:
         result = subprocess.run(
-            [sys.executable, 'manage.py', 'train_model', '--outcome-weights'],
+            [sys.executable, 'manage.py', 'train_model'],
             cwd=str(settings.BASE_DIR),
             capture_output=True,
             text=True,

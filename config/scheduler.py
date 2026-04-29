@@ -64,7 +64,6 @@ def start():
         generate_and_route_signals,
         reset_trading_halt,
         retrain_model,
-        select_watchlist,
     )
 
     scheduler = get_scheduler()
@@ -73,13 +72,13 @@ def start():
         return
 
     # Re-score all symbols and pick the top 50 before each open.
-    scheduler.add_job(
-        select_watchlist,
-        CronTrigger(day_of_week='mon-fri', hour=9, minute=28, timezone=NY_TZ),
-        id='select_watchlist_daily',
-        replace_existing=True,
-        misfire_grace_time=60,
-    )
+    # scheduler.add_job(
+    #     select_watchlist,
+    #     CronTrigger(day_of_week='mon-fri', hour=9, minute=28, timezone=NY_TZ),
+    #     id='select_watchlist_daily',
+    #     replace_existing=True,
+    #     misfire_grace_time=60,
+    # )
 
     scheduler.add_job(
         reset_trading_halt,
@@ -175,13 +174,13 @@ def start():
     )
 
     # After retrain completes, re-score and rebuild the watchlist for next week.
-    scheduler.add_job(
-        select_watchlist,
-        CronTrigger(day_of_week='fri', hour=19, minute=0, timezone=NY_TZ),
-        id='select_watchlist_weekly',
-        replace_existing=True,
-        misfire_grace_time=3600,
-    )
+    # scheduler.add_job(
+    #     select_watchlist,
+    #     CronTrigger(day_of_week='fri', hour=19, minute=0, timezone=NY_TZ),
+    #     id='select_watchlist_weekly',
+    #     replace_existing=True,
+    #     misfire_grace_time=3600,
+    # )
 
     # Prune old execution records 30 min after retrain kicks off.
     scheduler.add_job(
