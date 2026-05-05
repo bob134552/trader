@@ -204,6 +204,7 @@ _WATCHLIST_PRESETS = [
     {'label': 'Biotech',          'tickers': 'MRNA, BNTX, REGN, VRTX, GILD, BIIB, INCY, SRPT', 'group': 'Themes'},
     {'label': 'Crypto-adjacent',  'tickers': 'COIN, MSTR, RIOT, MARA, CLSK, BTBT',              'group': 'Themes'},
     {'label': 'Defence',          'tickers': 'LMT, RTX, NOC, GD, HII, LDOS, BAH',              'group': 'Themes'},
+    {'label': 'Penny Stocks',     'tickers': 'SNDL, MMAT, NKLA, CLOV, BBIG, SPCE, GNUS, IDEX', 'group': 'Themes'},
 ]
 
 
@@ -331,7 +332,12 @@ def htmx_positions_table(request):
     from django.db.models import Sum
     positions_qs = Position.objects.all().order_by('symbol')
     total_pnl = positions_qs.aggregate(t=Sum('unrealized_pnl'))['t'] or 0
-    return render(request, 'dashboard/partials/positions_table.html', {'positions': positions_qs, 'total_pnl': total_pnl})
+    has_profitable = positions_qs.filter(unrealized_pnl__gt=0).exists()
+    return render(request, 'dashboard/partials/positions_table.html', {
+        'positions': positions_qs,
+        'total_pnl': total_pnl,
+        'has_profitable': has_profitable,
+    })
 
 
 @login_required
@@ -351,6 +357,47 @@ def close_position(request, symbol):
         messages.success(request, f'{symbol} position closed.')
     except Exception as exc:
         messages.error(request, f'Failed to close {symbol}: {exc}')
+
+    if request.htmx:
+        response = HttpResponse()
+        trigger_client_event(response, 'positionsClosed', {})
+        return response
+
+    return redirect('dashboard:positions')
+
+
+@login_required
+def close_all_profitable(request):
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+
+    import os
+    from alpaca.trading import TradingClient
+    api_key = os.environ.get('ALPACA_API_KEY', '')
+    secret_key = os.environ.get('ALPACA_SECRET_KEY', '')
+    paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
+
+    profitable = Position.objects.filter(unrealized_pnl__gt=0)
+    if not profitable.exists():
+        if request.htmx:
+            response = HttpResponse()
+            trigger_client_event(response, 'positionsClosed', {})
+            return response
+        return redirect('dashboard:positions')
+
+    client = TradingClient(api_key, secret_key, paper=paper)
+    closed, failed = [], []
+    for pos in profitable:
+        try:
+            client.close_position(pos.symbol)
+            closed.append(pos.symbol)
+        except Exception as exc:
+            failed.append(f'{pos.symbol} ({exc})')
+
+    if closed:
+        messages.success(request, f'Closed profitable positions: {", ".join(closed)}.')
+    if failed:
+        messages.error(request, f'Failed to close: {", ".join(failed)}.')
 
     if request.htmx:
         response = HttpResponse()
