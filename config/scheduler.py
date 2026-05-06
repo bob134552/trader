@@ -58,7 +58,7 @@ def start():
         # The child process (RUN_MAIN=true) will start it.
         return
 
-    from market.tasks import sync_bars, sync_hourly_bars, sync_news_sentiment, sync_vix_daily, sync_congress_trades
+    from market.tasks import sync_bars, sync_hourly_bars, sync_news_sentiment, sync_vix_daily, sync_congress_trades, sync_gov_awards
     from orders.tasks import sync_positions_and_snapshot
     from strategy.tasks import (
         generate_and_route_signals,
@@ -116,6 +116,14 @@ def start():
         sync_congress_trades,
         CronTrigger(day_of_week='mon-fri', hour=9, minute=33, timezone=NY_TZ),
         id='sync_congress_trades',
+        replace_existing=True,
+        misfire_grace_time=300,
+    )
+
+    scheduler.add_job(
+        sync_gov_awards,
+        CronTrigger(day_of_week='mon-fri', hour=9, minute=35, timezone=NY_TZ),
+        id='sync_gov_awards',
         replace_existing=True,
         misfire_grace_time=300,
     )

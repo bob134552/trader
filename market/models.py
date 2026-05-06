@@ -129,3 +129,39 @@ class CongressTrade(models.Model):
 
     def __str__(self):
         return f'{self.politician} {self.trade_type} {self.ticker} on {self.transaction_date}'
+
+
+class GovAward(models.Model):
+    """
+    A government grant, contract, or cooperative agreement awarded to a
+    company tracked in the watchlist. Sourced from api.usaspending.gov.
+    """
+    GRANT = 'grant'
+    CONTRACT = 'contract'
+    DIRECT_PAYMENT = 'direct_payment'
+    OTHER = 'other'
+    AWARD_TYPE_CHOICES = [
+        (GRANT, 'Grant'),
+        (CONTRACT, 'Contract'),
+        (DIRECT_PAYMENT, 'Direct Payment'),
+        (OTHER, 'Other'),
+    ]
+
+    ticker = models.CharField(max_length=20, db_index=True)
+    usaspending_award_id = models.CharField(max_length=100, unique=True)
+    recipient_name = models.CharField(max_length=255)
+    award_type = models.CharField(max_length=20, choices=AWARD_TYPE_CHOICES, default=OTHER)
+    awarding_agency = models.CharField(max_length=255, blank=True)
+    amount = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    award_date = models.DateField()
+    description = models.TextField(blank=True)
+    fetched_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-award_date']
+        indexes = [
+            models.Index(fields=['ticker', 'award_date']),
+        ]
+
+    def __str__(self):
+        return f'{self.ticker} | {self.recipient_name} | ${self.amount:,.0f} ({self.award_date})'

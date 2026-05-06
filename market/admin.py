@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Bar, CongressTrade, MarketRegime, NewsArticle, NewsSentiment, Symbol
+from .models import Bar, CongressTrade, GovAward, MarketRegime, NewsArticle, NewsSentiment, Symbol
 
 
 @admin.register(Symbol)
@@ -54,3 +54,12 @@ class CongressTradeAdmin(admin.ModelAdmin):
     list_filter = ('trade_type',)
     search_fields = ('politician', 'ticker')
     ordering = ('-transaction_date',)
+
+
+@admin.register(GovAward)
+class GovAwardAdmin(admin.ModelAdmin):
+    list_display = ('ticker', 'recipient_name', 'award_type', 'amount', 'awarding_agency', 'award_date', 'fetched_at')
+    list_filter = ('award_type', 'award_date')
+    search_fields = ('ticker', 'recipient_name', 'awarding_agency', 'description')
+    ordering = ('-award_date',)
+    readonly_fields = ('fetched_at',)

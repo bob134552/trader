@@ -47,6 +47,14 @@ class StrategyConfigAdmin(admin.ModelAdmin):
         ('Signal Filtering', {
             'fields': ('min_confidence',),
         }),
+        ('Congressional Trades', {
+            'fields': ('congress_mode', 'congress_politicians', 'congress_lookback_days'),
+            'classes': ('collapse',),
+        }),
+        ('Government Awards (USASpending)', {
+            'fields': ('gov_awards_mode', 'gov_awards_lookback_days', 'gov_awards_confidence_boost'),
+            'classes': ('collapse',),
+        }),
     )
 
     @admin.action(description='Load conservative / medium / aggressive presets')

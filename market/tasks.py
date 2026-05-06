@@ -189,6 +189,174 @@ def sync_congress_trades():
 
 
 # ---------------------------------------------------------------------------
+# Government awards sync (USASpending.gov)
+# ---------------------------------------------------------------------------
+
+# Grant type codes: Project Grant, Block Grant, Formula Grant, Cooperative Agreement.
+# Contracts are excluded — they don't indicate new funding windfalls the same way.
+_GRANT_TYPE_CODES = ['02', '03', '04', '05']
+
+# Lookback window for the initial fetch (days). Records older than this are pruned.
+_GOV_AWARDS_LOOKBACK_DAYS = 90
+
+_USASPENDING_BASE = 'https://api.usaspending.gov'
+
+
+def _classify_award_type(type_str: str) -> str:
+    """Map a USASpending award_type string to our GovAward.award_type choices."""
+    from market.models import GovAward
+    t = (type_str or '').lower()
+    if any(k in t for k in ('grant', 'cooperative')):
+        return GovAward.GRANT
+    if any(k in t for k in ('contract', 'purchase', 'delivery', 'bpa')):
+        return GovAward.CONTRACT
+    if 'payment' in t or 'loan' in t:
+        return GovAward.DIRECT_PAYMENT
+    return GovAward.OTHER
+
+
+def sync_gov_awards():
+    """
+    For every active symbol with a known company name, query the USASpending.gov
+    API for recent government grants awarded to that company. Matching awards are
+    upserted into GovAward and a confidence-boost signal is available for the
+    strategy layer to consume.
+
+    No API key is required — USASpending.gov is a public endpoint.
+    Pruned: awards whose award_date is older than _GOV_AWARDS_LOOKBACK_DAYS days.
+    """
+    try:
+        import requests
+        from market.models import GovAward
+
+        cutoff = date.today() - timedelta(days=_GOV_AWARDS_LOOKBACK_DAYS)
+        start_date = cutoff.isoformat()
+        end_date = date.today().isoformat()
+
+        symbols = Symbol.objects.filter(active=True).exclude(name='').values_list('ticker', 'name')
+        created_count = 0
+        skipped_count = 0
+
+        session = requests.Session()
+        session.headers.update({'Content-Type': 'application/json', 'Accept': 'application/json'})
+
+        for ticker, company_name in symbols:
+            if not company_name:
+                continue
+
+            # Strip common legal suffixes to improve USASpending name matching.
+            search_name = company_name
+            for suffix in (' Inc.', ' Inc', ' Corp.', ' Corp', ' Ltd.', ' Ltd',
+                           ' LLC', ' L.L.C.', ' Co.', ' Co', ' Holdings', ' Group'):
+                search_name = search_name.replace(suffix, '')
+            search_name = search_name.strip()
+            if not search_name:
+                continue
+
+            payload = {
+                'filters': {
+                    'time_period': [{'start_date': start_date, 'end_date': end_date}],
+                    'award_type_codes': _GRANT_TYPE_CODES,
+                    'recipient_search_text': [search_name],
+                },
+                'fields': [
+                    'Award ID',
+                    'Recipient Name',
+                    'Award Amount',
+                    'Start Date',
+                    'Awarding Agency Name',
+                    'Award Type',
+                    'Description',
+                ],
+                'page': 1,
+                'limit': 20,
+                'sort': 'Award Amount',
+                'order': 'desc',
+            }
+
+            try:
+                resp = session.post(
+                    f'{_USASPENDING_BASE}/api/v2/search/spending_by_award/',
+                    json=payload,
+                    timeout=20,
+                )
+                if not resp.ok:
+                    logger.debug(
+                        'sync_gov_awards: %s returned HTTP %d', ticker, resp.status_code
+                    )
+                    continue
+
+                data = resp.json()
+                results = data.get('results') or []
+
+                for rec in results:
+                    award_id = rec.get('Award ID') or ''
+                    if not award_id:
+                        continue
+
+                    recipient = rec.get('Recipient Name') or ''
+                    # Basic sanity check: reject results where the recipient name
+                    # shares no words with the search term (false positives from
+                    # USASpending's broad substring match).
+                    search_words = set(search_name.lower().split())
+                    recipient_words = set(recipient.lower().split())
+                    if not search_words.intersection(recipient_words):
+                        continue
+
+                    raw_amount = rec.get('Award Amount') or 0
+                    try:
+                        amount = float(raw_amount)
+                    except (ValueError, TypeError):
+                        amount = 0.0
+
+                    raw_date = rec.get('Start Date') or end_date
+                    try:
+                        from datetime import datetime as _dt
+                        award_date = _dt.strptime(raw_date[:10], '%Y-%m-%d').date()
+                    except ValueError:
+                        award_date = date.today()
+
+                    # Ignore awards outside our lookback window.
+                    if award_date < cutoff:
+                        continue
+
+                    agency = rec.get('Awarding Agency Name') or ''
+                    description = rec.get('Description') or ''
+                    award_type_str = rec.get('Award Type') or ''
+                    award_type = _classify_award_type(award_type_str)
+
+                    _, was_created = GovAward.objects.get_or_create(
+                        usaspending_award_id=award_id,
+                        defaults={
+                            'ticker': ticker,
+                            'recipient_name': recipient[:255],
+                            'award_type': award_type,
+                            'awarding_agency': agency[:255],
+                            'amount': round(amount, 2),
+                            'award_date': award_date,
+                            'description': description[:2000],
+                        },
+                    )
+                    if was_created:
+                        created_count += 1
+                    else:
+                        skipped_count += 1
+
+            except Exception:
+                logger.debug('sync_gov_awards: request failed for %s', ticker, exc_info=True)
+
+        logger.info('sync_gov_awards: created=%d skipped=%d', created_count, skipped_count)
+
+        # Prune records older than the lookback window.
+        deleted, _ = GovAward.objects.filter(award_date__lt=cutoff).delete()
+        if deleted:
+            logger.info('sync_gov_awards: pruned %d stale records', deleted)
+
+    except Exception:
+        logger.exception('sync_gov_awards failed')
+
+
+# ---------------------------------------------------------------------------
 # Sentiment scoring helpers
 # ---------------------------------------------------------------------------
 _finbert_pipeline = None

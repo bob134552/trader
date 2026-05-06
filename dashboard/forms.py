@@ -49,6 +49,10 @@ class StrategyConfigForm(forms.ModelForm):
             # Phase 7
             'congress_mode',
             'congress_lookback_days',
+            # Phase 8
+            'gov_awards_mode',
+            'gov_awards_lookback_days',
+            'gov_awards_confidence_boost',
         ]
         _checkbox = {'class': 'h-4 w-4 rounded border-zinc-600 bg-zinc-800 text-indigo-500 focus:ring-indigo-500'}
         widgets = {
@@ -67,6 +71,9 @@ class StrategyConfigForm(forms.ModelForm):
             'shadow_mode': forms.CheckboxInput(attrs=_checkbox),
             'congress_mode': forms.CheckboxInput(attrs=_checkbox),
             'congress_lookback_days': forms.NumberInput(attrs={'class': 'input-field', 'step': '1', 'min': '1'}),
+            'gov_awards_mode': forms.CheckboxInput(attrs=_checkbox),
+            'gov_awards_lookback_days': forms.NumberInput(attrs={'class': 'input-field', 'step': '1', 'min': '1'}),
+            'gov_awards_confidence_boost': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.5', 'min': '0'}),
         }
         labels = {
             'max_position_pct': 'Max position size (%)',
@@ -84,6 +91,9 @@ class StrategyConfigForm(forms.ModelForm):
             'shadow_mode': 'Shadow / paper mode',
             'congress_mode': 'Congress mode (Pelosi mode)',
             'congress_lookback_days': 'Congress lookback (days)',
+            'gov_awards_mode': 'Government awards boost',
+            'gov_awards_lookback_days': 'Gov awards lookback (days)',
+            'gov_awards_confidence_boost': 'Confidence boost (%pts)',
         }
 
     def __init__(self, *args, **kwargs):

@@ -236,6 +236,30 @@
     </div>
   </div>
 
+  <!-- Government awards boost -->
+  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
+    <h2 class="text-sm font-medium text-zinc-300 mb-2">Government Awards Boost (USASpending.gov)</h2>
+    <div class="flex items-center justify-between">
+      <div>
+        <label class="text-sm text-white">{{ form.gov_awards_mode.label }}</label>
+        <p class="text-xs text-zinc-500 mt-0.5">When enabled, LONG signal confidence is boosted if a recent government grant or award is on record for that company via the USASpending.gov public API.</p>
+      </div>
+      {{ form.gov_awards_mode }}
+    </div>
+    <div class="border-t border-zinc-800 pt-4 grid grid-cols-2 gap-4">
+      <div>
+        <label class="block text-xs text-zinc-400 mb-1">{{ form.gov_awards_lookback_days.label }}</label>
+        {{ form.gov_awards_lookback_days }}
+        <p class="text-xs text-zinc-600 mt-1">Days back to check for a matching award.</p>
+      </div>
+      <div>
+        <label class="block text-xs text-zinc-400 mb-1">{{ form.gov_awards_confidence_boost.label }}</label>
+        {{ form.gov_awards_confidence_boost }}
+        <p class="text-xs text-zinc-600 mt-1">Percentage points added to confidence when an award is found.</p>
+      </div>
+    </div>
+  </div>
+
   <!-- Form errors -->
   {% if form.errors %}
   <div class="rounded-lg border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-400">

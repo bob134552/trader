@@ -72,6 +72,20 @@ class StrategyConfig(models.Model):
         help_text='Number of days back to look for a matching congressional trade.',
     )
 
+    # Phase 8 — Government awards boost (USASpending.gov)
+    gov_awards_mode = models.BooleanField(
+        default=False,
+        help_text='Boost confidence for LONG signals when a recent government grant is detected.',
+    )
+    gov_awards_lookback_days = models.IntegerField(
+        default=60,
+        help_text='Number of days back to look for a matching government award.',
+    )
+    gov_awards_confidence_boost = models.DecimalField(
+        max_digits=5, decimal_places=2, default='5.00',
+        help_text='Percentage points to add to confidence when a recent gov award is found.',
+    )
+
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):

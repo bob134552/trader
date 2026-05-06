@@ -98,6 +98,21 @@ def _get_congress_signal(ticker: str, config) -> str | None:
     return 'buy' if trade.trade_type == 'purchase' else 'sell'
 
 
+def _get_gov_award_boost(ticker: str, config) -> float:
+    """
+    Return the confidence boost (in percentage points) if a government award
+    exists for *ticker* within config.gov_awards_lookback_days, else 0.0.
+    """
+    import datetime
+    from market.models import GovAward
+
+    cutoff = datetime.date.today() - datetime.timedelta(days=config.gov_awards_lookback_days)
+    has_award = GovAward.objects.filter(ticker=ticker, award_date__gte=cutoff).exists()
+    if has_award:
+        return float(config.gov_awards_confidence_boost)
+    return 0.0
+
+
 def generate_and_route_signals():
     """
     For every active symbol (or watchlist subset if configured):
@@ -231,6 +246,19 @@ def generate_and_route_signals():
                         ticker, sentiment_score,
                     )
                     continue
+
+            # --- Government awards confidence boost ---
+            # If gov_awards_mode is enabled and a recent award exists, bump the
+            # confidence on LONG signals. Does not affect SHORT or HOLD.
+            if config.gov_awards_mode and result['direction'] == Signal.LONG:
+                boost = _get_gov_award_boost(ticker, config)
+                if boost > 0:
+                    new_conf = min(result['confidence'] + boost, 100.0)
+                    logger.info(
+                        '%s: gov award boost +%.1f%% → confidence %.1f%% → %.1f%%',
+                        ticker, boost, result['confidence'], new_conf,
+                    )
+                    result = {**result, 'confidence': new_conf}
 
             # --- Signal-based exit (reversal) ---
             # If the model has flipped direction on a symbol we already hold,
