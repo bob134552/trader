@@ -63,13 +63,14 @@ class Command(BaseCommand):
         cache.mkdir(exist_ok=True)
         start, end = o['start'], o['end']
 
-        self.stdout.write(f'Downloading {len(o["symbols"])} symbols + SPY, {start} to {end}...')
+        wanted = [x for x in o["symbols"] if x not in o["exclude"]]
+        self.stdout.write(f"Downloading {len(wanted)} symbols + SPY, {start} to {end}...")
         spy = _download('SPY', start, end, cache)
         if spy.empty:
             self.stderr.write('SPY download failed. Aborting.')
             return
         bars = {}
-        for s in [x for x in o['symbols'] if x not in o['exclude']]:
+        for s in wanted:
             df = _download(s, start, end, cache)
             if df.empty:
                 self.stdout.write(self.style.WARNING(f'  {s}: no data, skipped'))
