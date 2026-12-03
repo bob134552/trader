@@ -5,9 +5,23 @@
 {% block content %}
 <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
   <h1 class="text-xl font-semibold">Backtests</h1>
-  <span class="text-xs text-zinc-500">New run: <code class="font-mono text-zinc-400">python manage.py run_backtest</code></span>
+  <span class="text-xs text-zinc-500">Runs here never place orders.</span>
 </div>
 
+<!-- Run research commands in the background (dashboard/jobs.py) -->
+<section class="card mb-5" aria-labelledby="run-title">
+  <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <h2 id="run-title" class="card-title">Run</h2>
+    {% if not can_run %}<span class="text-xs text-amber-300">Only staff accounts can start runs.</span>{% endif %}
+  </div>
+  {% include "dashboard/partials/run_forms.html" %}
+  <h3 class="eyebrow mb-1 mt-5">Recent runs</h3>
+  {% include "dashboard/partials/jobs_list.html" %}
+</section>
+
+<!-- Results: re-fetched when a run started above finishes -->
+<div id="results" hx-get="{% url 'dashboard:backtests' %}" hx-trigger="jobs-finished from:body"
+     hx-select="#results" hx-swap="outerHTML">
 <!-- Model evaluation (evaluate_model) -->
 <section class="card mb-5" aria-labelledby="eval-title">
   <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -62,7 +76,7 @@
     {% endfor %}
   </div>
   {% else %}
-  <p class="text-sm text-zinc-500">No evaluation yet. Run <code class="text-zinc-300">python manage.py evaluate_model</code> to test the model out of sample. Its report lands in <code class="text-zinc-300">reports/</code> and shows here.</p>
+  <p class="text-sm text-zinc-500">No evaluation yet. Use <strong class="text-zinc-300">Evaluate model</strong> above (or <code class="text-zinc-300">python manage.py evaluate_model</code>) to test the model out of sample. Its report lands in <code class="text-zinc-300">reports/</code> and shows here.</p>
   {% endif %}
 </section>
 
@@ -104,7 +118,8 @@
 </div>
 {% else %}
 <div class="card py-12 text-center text-sm text-zinc-500">
-  No backtests yet. <code class="font-mono text-zinc-400">python manage.py run_backtest --symbols AAPL TSLA --windows 3</code>
+  No backtests yet. Start one with the Run buttons above.
 </div>
 {% endif %}
+</div>
 {% endblock %}

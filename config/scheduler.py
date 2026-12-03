@@ -22,6 +22,7 @@ Schedule:
 import logging
 import os
 
+from apscheduler.jobstores.memory import MemoryJobStore
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from django_apscheduler.jobstores import DjangoJobStore
@@ -33,12 +34,17 @@ _scheduler: BackgroundScheduler | None = None
 
 NY_TZ = 'America/New_York'
 
+# One-off dashboard runs (dashboard/jobs.py). Kept in memory, not the DB store,
+# so a restart never replays a half-finished backtest.
+MANUAL_JOBSTORE = 'manual'
+
 
 def get_scheduler() -> BackgroundScheduler:
     global _scheduler
     if _scheduler is None:
         _scheduler = BackgroundScheduler(timezone=NY_TZ)
         _scheduler.add_jobstore(DjangoJobStore(), 'default')
+        _scheduler.add_jobstore(MemoryJobStore(), MANUAL_JOBSTORE)
     return _scheduler
 
 
@@ -198,6 +204,15 @@ def start():
         replace_existing=True,
         misfire_grace_time=3600,
     )
+
+    # Dashboard runs whose runner died with the last server process.
+    try:
+        from dashboard.jobs import mark_orphans
+        orphans = mark_orphans()
+        if orphans:
+            logger.warning('Marked %d dashboard job(s) left by the last shutdown as failed', orphans)
+    except Exception:
+        logger.exception('Could not check for orphaned dashboard jobs')
 
     scheduler.start()
     logger.info('Scheduler started with %d jobs', len(scheduler.get_jobs()))

@@ -450,3 +450,158 @@ class SettingsPageTests(LoggedInTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Nothing was saved')
         self.assertEqual(get_active_config().max_open_positions, 5)
+
+
+class RunJobTests(LoggedInTestCase):
+    """Run buttons on the Backtests page (dashboard/jobs.py). Commands are stubbed."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+
+        from . import jobs
+        self.jobs = jobs
+        self.user = get_user_model().objects.get(username='bob')
+        self.user.is_staff = True
+        self.user.save()
+        # Never start a real background run from a test.
+        patcher = mock.patch.object(jobs, '_dispatch')
+        self.dispatch = patcher.start()
+        self.addCleanup(patcher.stop)
+        # The runner closes DB connections; inside a TestCase that would end the test transaction.
+        patcher = mock.patch.object(jobs, 'close_old_connections')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _run_stub(self, job, script):
+        import sys
+        from unittest import mock
+        with mock.patch.object(self.jobs, '_command', return_value=[sys.executable, '-c', script]):
+            self.jobs.run_job(job.pk)
+        job.refresh_from_db()
+        return job
+
+    def test_page_shows_run_buttons(self):
+        resp = self.client.get(reverse('dashboard:backtests'))
+        self.assertContains(resp, 'Evaluate model')
+        self.assertContains(resp, reverse('dashboard:run_job', args=['run_sma_backtest']))
+        self.assertContains(resp, 'Nothing run from here yet.')
+
+    def test_staff_post_creates_job_with_args(self):
+        from .models import Job
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(
+                reverse('dashboard:run_job', args=['run_sma_backtest']),
+                {'run_sma_backtest-symbols': 'spy, aapl', 'run_sma_backtest-fast': '20',
+                 'run_sma_backtest-slow': '100', 'run_sma_backtest-start': '2020-01-01'},
+                HTTP_HX_REQUEST='true',
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers.get('HX-Trigger'), '{"jobs-changed": {}}')
+        job = Job.objects.get()
+        self.assertEqual(job.kind, 'run_sma_backtest')
+        self.assertEqual(job.args, ['--symbols', 'SPY', 'AAPL', '--start', '2020-01-01',
+                                    '--fast', '20', '--slow', '100'])
+        self.assertEqual(job.requested_by, self.user)
+        self.dispatch.assert_called_once_with(job.pk)
+
+    def test_non_staff_is_refused(self):
+        from .models import Job
+        self.user.is_staff = False
+        self.user.save()
+        resp = self.client.post(reverse('dashboard:run_job', args=['run_backtest']),
+                                {'run_backtest-windows': '3'})
+        self.assertEqual(resp.status_code, 403)
+        self.assertFalse(Job.objects.exists())
+
+    def test_unknown_command_and_get_are_refused(self):
+        self.assertEqual(self.client.post(reverse('dashboard:run_job', args=['train_model'])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('dashboard:run_job', args=['run_backtest'])).status_code, 405)
+
+    def test_invalid_input_never_reaches_the_command(self):
+        from .models import Job
+        url = reverse('dashboard:run_job', args=['run_sma_backtest'])
+        resp = self.client.post(url, {'run_sma_backtest-symbols': 'AAPL; rm -rf /',
+                                      'run_sma_backtest-fast': '50', 'run_sma_backtest-slow': '200'},
+                                HTTP_HX_REQUEST='true')
+        self.assertContains(resp, 'Not a ticker')
+        resp = self.client.post(url, {'run_sma_backtest-symbols': 'AAPL',
+                                      'run_sma_backtest-fast': '200', 'run_sma_backtest-slow': '50'},
+                                HTTP_HX_REQUEST='true')
+        self.assertContains(resp, 'Fast SMA must be shorter')
+        self.assertFalse(Job.objects.exists())
+
+    def test_one_job_per_kind(self):
+        from .models import Job
+        self.jobs.submit('run_backtest', [], self.user)
+        with self.assertRaises(self.jobs.JobBusy):
+            self.jobs.submit('run_backtest', [], self.user)
+        # A different kind can run alongside.
+        self.jobs.submit('evaluate_model', [], self.user)
+        self.assertEqual(Job.objects.count(), 2)
+
+        resp = self.client.post(reverse('dashboard:run_job', args=['run_backtest']),
+                                {'run_backtest-windows': '3'}, HTTP_HX_REQUEST='true')
+        self.assertContains(resp, 'already queued')
+
+    def test_success_links_to_saved_backtest(self):
+        job = self.jobs.submit('run_sma_backtest', ['--symbols', 'SPY'], self.user)
+        run_id = '12345678-1234-5678-1234-567812345678'
+        job = self._run_stub(job, f'print("working"); print("BacktestRun saved: {run_id}")')
+        self.assertEqual(job.status, 'done')
+        self.assertEqual(job.returncode, 0)
+        self.assertEqual(job.result_url, reverse('dashboard:backtest_detail', args=[run_id]))
+        self.assertIn('working', job.log_tail)
+        self.assertIsNotNone(job.finished_at)
+
+    def test_evaluation_report_links_to_backtests_page(self):
+        job = self.jobs.submit('evaluate_model', [], self.user)
+        job = self._run_stub(job, 'print("Report: /x/reports/eval_20261203_101500.json")')
+        self.assertEqual(job.status, 'done')
+        self.assertTrue(job.result_url.endswith('#eval-title'))
+
+    def test_nonzero_exit_fails_with_last_line(self):
+        job = self.jobs.submit('run_sma_backtest', ['--symbols', 'SPY'], self.user)
+        job = self._run_stub(job, 'import sys; print("CommandError: No stored daily bars"); sys.exit(1)')
+        self.assertEqual(job.status, 'failed')
+        self.assertIn('No stored daily bars', job.error)
+
+    def test_exit_zero_without_result_fails(self):
+        # evaluate_model prints "SPY download failed. Aborting." and returns 0.
+        job = self.jobs.submit('evaluate_model', [], self.user)
+        job = self._run_stub(job, 'print("SPY download failed. Aborting.")')
+        self.assertEqual(job.status, 'failed')
+        self.assertIn('SPY download failed', job.error)
+
+    def test_jobs_left_by_restart_are_marked_failed(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .models import Job
+        old = timezone.now() - timedelta(minutes=5)
+        stale = Job.objects.create(kind='run_backtest', status='running', started_at=old, heartbeat_at=old)
+        fresh = Job.objects.create(kind='evaluate_model', status='running',
+                                   started_at=timezone.now(), heartbeat_at=timezone.now())
+        resp = self.client.get(reverse('dashboard:htmx_jobs'))
+        stale.refresh_from_db()
+        fresh.refresh_from_db()
+        self.assertEqual(stale.status, 'failed')
+        self.assertIn('server stopped', stale.error)
+        self.assertEqual(fresh.status, 'running')
+        # Still one active job, so the panel keeps polling.
+        self.assertContains(resp, 'every 3s')
+
+    def test_finished_watched_job_refreshes_results(self):
+        from .models import Job
+        job = Job.objects.create(kind='run_backtest', status='done')
+        resp = self.client.get(reverse('dashboard:htmx_jobs'), {'watch': f'{job.pk},'})
+        self.assertIn('jobs-finished', resp.headers.get('HX-Trigger', ''))
+        resp = self.client.get(reverse('dashboard:htmx_jobs'))
+        self.assertNotIn('HX-Trigger', resp.headers)
+
+    def test_panel_stops_polling_when_idle(self):
+        from .models import Job
+        Job.objects.create(kind='run_backtest', status='done')
+        resp = self.client.get(reverse('dashboard:htmx_jobs'))
+        self.assertNotContains(resp, 'every 3s')
