@@ -268,3 +268,103 @@ class SmaBacktestCommandTests(TestCase):
     def test_no_stored_bars_errors(self):
         with self.assertRaises(CommandError):
             call_command('run_sma_backtest', symbols=['NOPE'], stdout=StringIO())
+
+
+class EvaluationTests(SimpleTestCase):
+    """Judge code for strategy.evaluation: splits, labels, metrics, sim."""
+
+    def _panel(self, n=400):
+        from strategy import evaluation as ev
+        bars = {s: make_bars(n, seed=i) for i, s in enumerate(['AAA', 'BBB', 'CCC'])}
+        return ev.build_panel(bars, make_bars(n, seed=99))
+
+    def test_constants_match_live_agent(self):
+        from strategy import agent
+        from strategy import evaluation as ev
+        self.assertEqual(ev.V1_LABEL_THRESHOLD, agent.LABEL_THRESHOLD)
+        self.assertEqual(ev.V1_SIGNAL_THRESHOLD, agent.SIGNAL_THRESHOLD)
+        self.assertEqual(ev.V1_PARAMS, agent.LGB_PARAMS)
+
+    def test_purged_folds_never_overlap_and_respect_embargo(self):
+        from strategy import evaluation as ev
+        dates = pd.bdate_range('2020-01-01', periods=500)
+        folds = ev.purged_walk_forward(dates, n_folds=5, embargo=5)
+        self.assertEqual(len(folds), 5)
+        uniq = np.array(sorted(dates))
+        for tr, te in folds:
+            self.assertLess(tr.max(), te.min())
+            gap = np.searchsorted(uniq, te.min()) - np.searchsorted(uniq, tr.max()) - 1
+            self.assertGreaterEqual(gap, 5)
+
+    def test_v2_features_are_price_scale_free(self):
+        from strategy import evaluation as ev
+        bars = make_bars(200)
+        scaled = bars.copy()
+        scaled[['open', 'high', 'low', 'close']] *= 37.0
+        spy = make_bars(200, seed=5)
+        a = ev.build_panel({'X': bars}, spy).dropna(subset=ev.V2_FEATURES)
+        b = ev.build_panel({'X': scaled}, spy).dropna(subset=ev.V2_FEATURES)
+        pd.testing.assert_frame_equal(
+            a[ev.V2_FEATURES].reset_index(drop=True),
+            b[ev.V2_FEATURES].reset_index(drop=True), rtol=1e-6)
+
+    def test_row_order_split_validates_on_last_symbols(self):
+        from strategy import evaluation as ev
+        rep = ev.row_order_split_report(self._panel())
+        self.assertEqual(rep['val_symbols'], ['CCC'])
+        self.assertGreater(rep['train_date_max'], rep['val_date_min'])
+
+    def test_vol_labels(self):
+        from strategy import evaluation as ev
+        nr = pd.Series([0.02, -0.02, 0.001, np.nan])
+        vol = pd.Series([0.01, 0.01, 0.01, 0.01])
+        lab = ev.make_labels_vol(nr, vol, k=0.5)
+        self.assertEqual(lab.iloc[:3].tolist(), [2, 0, 1])
+        self.assertTrue(np.isnan(lab.iloc[3]))
+
+    def test_auc_and_logloss(self):
+        from strategy import evaluation as ev
+        self.assertAlmostEqual(ev.auc(np.array([0, 0, 1, 1]), np.array([.1, .2, .8, .9])), 1.0)
+        self.assertAlmostEqual(ev.auc(np.array([0, 1, 0, 1]), np.array([.5, .5, .5, .5])), 0.5)
+        p = np.full((4, 3), 1 / 3)
+        self.assertAlmostEqual(ev.multi_logloss(np.array([0, 1, 2, 1]), p), np.log(3))
+
+    def test_simulation_charges_costs_and_books_next_day(self):
+        from strategy import evaluation as ev
+        dates = pd.bdate_range('2024-01-01', periods=3)
+        preds = pd.DataFrame({'date': dates, 'symbol': 'X', 'signal': [1, 1, -1],
+                              'next_return': [0.10, 0.0, 0.0]})
+        eq = ev.simulate_long_only(preds, cash=100.0, max_position_pct=100, cost_pct=1.0)
+        self.assertEqual(eq.iloc[0], 100.0)
+        # Day 1: +10% on full book, minus 1% entry cost.
+        self.assertAlmostEqual(eq.iloc[1], 100 * (1 + 0.10 - 0.01))
+
+    def test_evaluate_variant_runs_end_to_end(self):
+        from strategy import evaluation as ev
+        panel = self._panel(600)
+        for name in ev.VARIANTS:
+            res = ev.evaluate_variant(panel, name, n_folds=3)
+            self.assertEqual(len(res['folds']), 3)
+            self.assertFalse(res['predictions'].empty)
+
+    def test_v3_rank_ic_and_alpha(self):
+        from strategy import evaluation as ev
+        dates = pd.bdate_range('2024-01-01', periods=40)
+        rows = [{'date': d, 'symbol': s, 'score': i, 'fwd_excess': i * 0.01}
+                for d in dates for i, s in enumerate('ABCDE')]
+        ic = ev.daily_rank_ic(pd.DataFrame(rows))
+        self.assertAlmostEqual(ic['ic_mean'], 1.0)
+        idx = pd.bdate_range('2024-01-01', periods=300)
+        rng = np.random.default_rng(1)
+        spy = pd.Series(100 * np.cumprod(1 + rng.normal(0, 0.01, 300)), index=idx)
+        strat = pd.Series(100 * np.cumprod(1 + spy.pct_change().fillna(0) + 0.001), index=idx)
+        a = ev.alpha_regression(strat, pd.DataFrame({'SPY': spy}))
+        self.assertAlmostEqual(a['beta_SPY'], 1.0, places=2)
+        self.assertGreater(a['alpha_ann_pct'], 20)
+
+    def test_v3_labels_are_quintiles(self):
+        from strategy import evaluation as ev
+        panel = self._panel(400)
+        lab = panel['label_xs'].dropna()
+        self.assertTrue(set(lab.unique()) <= {0, 1, 2, 3, 4})
+        self.assertTrue(set(ev.V3_FEATURES) <= set(panel.columns))
