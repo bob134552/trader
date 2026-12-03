@@ -398,3 +398,42 @@ class EquityCurvePointsTests(TestCase):
         self.assertEqual(pts[0], ['2024-01-01', 0.0])
         self.assertEqual(pts[-1][1], 2999.0)
         self.assertEqual(equity_curve_points(pd.Series(dtype=float)), [])
+
+
+class SettingsPageTests(LoggedInTestCase):
+    def _post(self, **overrides):
+        data = {
+            'enabled': 'on', 'max_position_pct': '8', 'daily_loss_cap_pct': '2', 'stop_loss_pct': '2.5',
+            'min_confidence': '60', 'limit_slippage_pct': '0.05', 'take_profit_1_pct': '0',
+            'take_profit_2_pct': '0', 'max_total_long_pct': '80', 'max_total_short_pct': '20',
+            'max_open_positions': '7', 'congress_lookback_days': '30', 'gov_awards_lookback_days': '90',
+            'gov_awards_confidence_boost': '5', 'watchlist_text': 'aapl, msft ,nvda',
+            'congress_politicians_text': 'Nancy Pelosi\nDan Goldman',
+        }
+        data.update(overrides)
+        return self.client.post(reverse('dashboard:settings'), data)
+
+    def test_sections_and_switches(self):
+        resp = self.client.get(reverse('dashboard:settings'))
+        for anchor in ('trading', 'universe', 'risk', 'exposure', 'execution', 'exits', 'boosts'):
+            self.assertContains(resp, f'id="{anchor}"')
+        self.assertContains(resp, 'class="switch"', count=5)
+        self.assertContains(resp, 'name="max_open_positions"')
+
+    def test_save_round_trip(self):
+        resp = self._post()
+        self.assertRedirects(resp, reverse('dashboard:settings'))
+        config = get_active_config()
+        config.refresh_from_db()
+        self.assertEqual(config.watchlist, ['AAPL', 'MSFT', 'NVDA'])
+        self.assertEqual(config.max_open_positions, 7)
+        self.assertEqual(config.max_position_pct, Decimal('8'))
+        self.assertEqual(config.congress_politicians, ['Nancy Pelosi', 'Dan Goldman'])
+        self.assertTrue(config.enabled)
+        self.assertFalse(config.auto_trade)
+
+    def test_invalid_input_shows_errors_and_saves_nothing(self):
+        resp = self._post(max_open_positions='', stop_loss_pct='abc')
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Nothing was saved')
+        self.assertEqual(get_active_config().max_open_positions, 5)

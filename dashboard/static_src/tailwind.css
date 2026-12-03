@@ -53,5 +53,18 @@
   .input {
     @apply rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-indigo-500;
   }
+  /* Checkbox drawn as an on/off switch */
+  .switch {
+    @apply relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full border border-zinc-600 bg-zinc-800 transition-colors;
+  }
+  .switch::before {
+    content: "";
+    @apply absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-zinc-400 transition-transform;
+  }
+  .switch:checked { @apply border-transparent bg-indigo-500; }
+  .switch:checked::before { @apply translate-x-4 bg-white; }
+  .field-label { @apply mb-1 block text-xs text-zinc-400; }
+  .field-help { @apply mt-1 text-xs text-zinc-500; }
+  .field-changed .input { @apply border-indigo-500; }
   .btn-danger { @apply border-red-900 text-red-400 hover:border-red-700 hover:bg-red-950/50; }
 }

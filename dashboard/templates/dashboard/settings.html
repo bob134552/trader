@@ -3,270 +3,225 @@
 {% block title %}Settings{% endblock %}
 
 {% block content %}
-<h1 class="text-xl font-semibold mb-6">Risk &amp; Strategy Settings</h1>
+<div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-xl font-semibold">Settings</h1>
+  <span class="pill pill-paper">PAPER ACCOUNT</span>
+</div>
 
-<form method="post" class="max-w-2xl space-y-6">
-  {% csrf_token %}
+<div class="grid grid-cols-1 gap-6 lg:grid-cols-[11rem_minmax(0,1fr)]">
+  <!-- Section index -->
+  <nav class="hidden lg:sticky lg:top-20 lg:flex lg:flex-col lg:gap-0.5 lg:self-start" aria-label="Settings sections" id="settings-index">
+    <a href="#trading" class="nav-link">Trading</a>
+    <a href="#universe" class="nav-link">Universe</a>
+    <a href="#risk" class="nav-link">Risk limits</a>
+    <a href="#exposure" class="nav-link">Exposure</a>
+    <a href="#execution" class="nav-link">Order execution</a>
+    <a href="#exits" class="nav-link">Take-profit exits</a>
+    <a href="#boosts" class="nav-link">Signal filters</a>
+  </nav>
 
-  <!-- Kill switch banner -->
-  {% if not config.enabled %}
-  <div class="rounded-lg border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-400">
-    Strategy is currently <strong>disabled</strong>. No signals will be generated or acted on.
-  </div>
-  {% endif %}
+  <form method="post" id="settings-form" class="flex min-w-0 max-w-3xl flex-col gap-4">
+    {% csrf_token %}
 
-  <!-- Auto-trade warning -->
-  {% if config.auto_trade %}
-  <div class="rounded-lg border border-yellow-800 bg-yellow-950/50 px-4 py-3 text-sm text-yellow-400">
-    Auto-trade is <strong>on</strong>. Approved signals place orders on your Alpaca <strong>paper</strong> account.
-  </div>
-  {% endif %}
-
-  <!-- Toggles -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
-    <h2 class="text-sm font-medium text-zinc-300 mb-2">Controls</h2>
-    <div class="flex items-center justify-between">
-      <div>
-        <label class="text-sm text-white">{{ form.enabled.label }}</label>
-        <p class="text-xs text-zinc-500 mt-0.5">Kill switch. Also available as Halt trading in the top bar on every page.</p>
-      </div>
-      {{ form.enabled }}
+    {% if form.errors %}
+    <div class="rounded-lg border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-300" role="alert">
+      <p class="mb-1 font-medium">Nothing was saved. Fix these first:</p>
+      {% for field in form %}{% for error in field.errors %}<p>{{ field.label }}: {{ error }}</p>{% endfor %}{% endfor %}
+      {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
     </div>
-    <div class="border-t border-zinc-800 pt-4 flex items-center justify-between">
-      <div>
-        <label class="text-sm text-white">{{ form.auto_trade.label }}</label>
-        <p class="text-xs text-zinc-500 mt-0.5">When off, signals are logged but no orders are placed. Orders always go to the paper account; live trading is disabled in code.</p>
+    {% endif %}
+
+    <!-- Trading -->
+    <section id="trading" class="card scroll-mt-20" aria-labelledby="trading-h">
+      <h2 id="trading-h" class="card-title mb-4">Trading</h2>
+      <div class="flex flex-col gap-4">
+        {% include "dashboard/partials/switch_row.html" with field=form.enabled help="Off stops new signals and orders. Open positions stay open. Also available as Halt trading in the top bar." %}
+        <div class="border-t border-zinc-800"></div>
+        {% include "dashboard/partials/switch_row.html" with field=form.auto_trade help="On: approved signals place orders on your Alpaca paper account. Off: signals are only logged. Live trading is disabled in code." %}
       </div>
-      {{ form.auto_trade }}
-    </div>
-  </div>
+    </section>
 
-  <!-- Watchlist -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5">
-    <h2 class="text-sm font-medium text-zinc-300 mb-3">Universe</h2>
-
-    <!-- Preset groups -->
-    <div class="mb-3 space-y-3">
-      <p class="text-xs text-zinc-500">Quick add a preset group:</p>
-
-      {% regroup watchlist_presets by group as preset_groups %}
-      {% for category in preset_groups %}
-      <div>
-        <p class="text-xs text-zinc-600 mb-1.5">{{ category.grouper }}</p>
-        <div class="flex flex-wrap gap-2">
-          {% for preset in category.list %}
-          <button type="button"
-                  data-tickers="{{ preset.tickers }}"
-                  onclick="addPreset(this)"
-                  class="text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 hover:border-zinc-500 px-3 py-1 text-zinc-300 transition-colors">
-            {{ preset.label }}
-          </button>
+    <!-- Universe -->
+    <section id="universe" class="card scroll-mt-20" aria-labelledby="universe-h">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="universe-h" class="card-title">Universe</h2>
+        <span class="font-mono text-xs text-zinc-500" id="ticker-count"></span>
+      </div>
+      <details class="mb-3" {% if not config.watchlist %}open{% endif %}>
+        <summary class="cursor-pointer text-xs text-zinc-400 hover:text-white">Add a preset group</summary>
+        <div class="mt-3 flex flex-col gap-3">
+          {% regroup watchlist_presets by group as preset_groups %}
+          {% for category in preset_groups %}
+          <div>
+            <p class="eyebrow mb-1.5">{{ category.grouper }}</p>
+            <div class="flex flex-wrap gap-1.5">
+              {% for preset in category.list %}
+              <button type="button" class="btn" data-tickers="{{ preset.tickers }}" title="{{ preset.tickers }}">+ {{ preset.label }}</button>
+              {% endfor %}
+            </div>
+          </div>
           {% endfor %}
         </div>
+      </details>
+      <div data-field="{{ form.watchlist_text.html_name }}">
+        <div class="mb-1 flex items-center justify-between gap-2">
+          <label for="{{ form.watchlist_text.id_for_label }}" class="field-label mb-0">Tickers, comma-separated</label>
+          <button type="button" class="text-xs text-zinc-500 hover:text-red-400" id="clear-watchlist">Clear all</button>
+        </div>
+        {{ form.watchlist_text }}
+        <p class="field-help">Leave empty to trade every active symbol.</p>
       </div>
-      {% endfor %}
+    </section>
 
-      <button type="button"
-              onclick="clearWatchlist()"
-              class="text-xs rounded border border-zinc-700 bg-zinc-800 hover:bg-red-900/50 hover:border-red-800 hover:text-red-400 px-3 py-1 text-zinc-500 transition-colors">
-        Clear all
-      </button>
+    <!-- Risk -->
+    <section id="risk" class="card scroll-mt-20" aria-labelledby="risk-h">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="risk-h" class="card-title">Risk limits</h2>
+        <div class="flex flex-wrap gap-1.5" aria-label="Risk profiles">
+          <button type="button" class="btn" data-risk="5,1,1.5,65" title="5% per position, 1% daily cap, 1.5% stop, 65% min confidence">Conservative</button>
+          <button type="button" class="btn" data-risk="10,2,2,60" title="10% per position, 2% daily cap, 2% stop, 60% min confidence">Medium</button>
+          <button type="button" class="btn" data-risk="20,5,3,55" title="20% per position, 5% daily cap, 3% stop, 55% min confidence">Aggressive</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {% include "dashboard/partials/field.html" with field=form.max_position_pct help="Largest single position, as % of equity." %}
+        {% include "dashboard/partials/field.html" with field=form.daily_loss_cap_pct help="Pause trading for the day once losses reach this %." %}
+        {% include "dashboard/partials/field.html" with field=form.stop_loss_pct help="Per-trade stop loss." %}
+        {% include "dashboard/partials/field.html" with field=form.min_confidence help="Signals below this confidence are not traded." %}
+      </div>
+    </section>
+
+    <!-- Exposure -->
+    <section id="exposure" class="card scroll-mt-20" aria-labelledby="exposure-h">
+      <h2 id="exposure-h" class="card-title mb-4">Exposure</h2>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        {% include "dashboard/partials/field.html" with field=form.max_total_long_pct help="All longs together, % of equity." %}
+        {% include "dashboard/partials/field.html" with field=form.max_total_short_pct help="All shorts together, % of equity." %}
+        {% include "dashboard/partials/field.html" with field=form.max_open_positions help="Pending orders count too." %}
+      </div>
+    </section>
+
+    <!-- Execution -->
+    <section id="execution" class="card scroll-mt-20" aria-labelledby="execution-h">
+      <h2 id="execution-h" class="card-title mb-4">Order execution</h2>
+      <div class="flex flex-col gap-4">
+        {% include "dashboard/partials/switch_row.html" with field=form.use_limit_orders help="Enter with limit orders instead of market orders." %}
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2" data-needs="use_limit_orders">
+          {% include "dashboard/partials/field.html" with field=form.limit_slippage_pct help="Limit price offset from mid, in %." %}
+        </div>
+      </div>
+    </section>
+
+    <!-- Exits -->
+    <section id="exits" class="card scroll-mt-20" aria-labelledby="exits-h">
+      <h2 id="exits-h" class="card-title mb-1">Take-profit exits</h2>
+      <p class="mb-4 text-xs text-zinc-500">TP1 closes half the position, TP2 closes the rest. 0 turns a level off.</p>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {% include "dashboard/partials/field.html" with field=form.take_profit_1_pct help="Unrealised gain that closes 50%." %}
+        {% include "dashboard/partials/field.html" with field=form.take_profit_2_pct help="Unrealised gain that closes the rest." %}
+      </div>
+    </section>
+
+    <!-- Signal filters -->
+    <section id="boosts" class="card scroll-mt-20" aria-labelledby="boosts-h">
+      <h2 id="boosts-h" class="card-title mb-4">Signal filters</h2>
+      <div class="flex flex-col gap-4">
+        {% include "dashboard/partials/switch_row.html" with field=form.congress_mode help="Only take a LONG after a recent congressional purchase disclosure for that ticker." %}
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2" data-needs="congress_mode">
+          {% include "dashboard/partials/field.html" with field=form.congress_politicians_text help="One name per line. Empty tracks everyone." %}
+          {% include "dashboard/partials/field.html" with field=form.congress_lookback_days help="How far back a disclosure counts." %}
+        </div>
+        <div class="border-t border-zinc-800"></div>
+        {% include "dashboard/partials/switch_row.html" with field=form.gov_awards_mode help="Add confidence to a LONG when USASpending.gov shows a recent award for the company." %}
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2" data-needs="gov_awards_mode">
+          {% include "dashboard/partials/field.html" with field=form.gov_awards_lookback_days help="How far back an award counts." %}
+          {% include "dashboard/partials/field.html" with field=form.gov_awards_confidence_boost help="Points added to confidence." %}
+        </div>
+      </div>
+    </section>
+
+    <!-- Save bar -->
+    <div class="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 rounded-lg border border-zinc-800 bg-zinc-900/95 px-4 py-3 backdrop-blur" id="save-bar">
+      <span class="mr-auto text-xs text-zinc-400" id="dirty-count" aria-live="polite">No unsaved changes</span>
+      <button type="button" class="btn" id="discard" disabled>Discard</button>
+      <button type="submit" class="btn btn-primary">Save settings</button>
     </div>
+  </form>
+</div>
 
-    <label class="block text-xs text-zinc-400 mb-1">{{ form.watchlist_text.label }}</label>
-    {{ form.watchlist_text }}
-    <p class="text-xs text-zinc-600 mt-1">{{ form.watchlist_text.help_text }}</p>
-  </div>
+<script>
+(function () {
+  const form = document.getElementById('settings-form');
+  const fields = Array.from(form.querySelectorAll('input:not([type=hidden]), textarea, select'));
+  const valueOf = el => el.type === 'checkbox' ? el.checked : el.value;
+  const initial = new Map(fields.map(el => [el, valueOf(el)]));
+  const countEl = document.getElementById('dirty-count');
+  const discard = document.getElementById('discard');
+  const watchlist = form.querySelector('[name="watchlist_text"]');
+  const tickerCount = document.getElementById('ticker-count');
 
-  <script>
-  function addPreset(btn) {
-    const textarea = document.querySelector('[name="watchlist_text"]');
-    const incoming = btn.dataset.tickers.split(',').map(t => t.trim()).filter(Boolean);
-    const existing = textarea.value.split(',').map(t => t.trim()).filter(Boolean);
-    const merged = [...new Set([...existing, ...incoming])];
-    textarea.value = merged.join(', ');
+  const tickers = () => watchlist.value.split(',').map(t => t.trim().toUpperCase()).filter(Boolean);
+
+  function refresh() {
+    let n = 0;
+    fields.forEach(el => {
+      const changed = valueOf(el) !== initial.get(el);
+      if (changed) n++;
+      const wrap = el.closest('[data-field]');
+      if (wrap) wrap.classList.toggle('field-changed', changed);
+    });
+    countEl.textContent = n ? `${n} unsaved change${n === 1 ? '' : 's'}` : 'No unsaved changes';
+    countEl.classList.toggle('text-indigo-300', n > 0);
+    discard.disabled = n === 0;
+    const t = tickers().length;
+    tickerCount.textContent = t ? `${t} ticker${t === 1 ? '' : 's'}` : 'All active symbols';
+    // Dim settings that only apply when their switch is on.
+    form.querySelectorAll('[data-needs]').forEach(box => {
+      const sw = form.querySelector(`[name="${box.dataset.needs}"]`);
+      box.classList.toggle('opacity-50', sw && !sw.checked);
+    });
+    return n;
   }
-  function clearWatchlist() {
-    document.querySelector('[name="watchlist_text"]').value = '';
+  form.addEventListener('input', refresh);
+  form.addEventListener('change', refresh);
+
+  discard.addEventListener('click', () => {
+    fields.forEach(el => { if (el.type === 'checkbox') el.checked = initial.get(el); else el.value = initial.get(el); });
+    refresh();
+  });
+
+  let submitting = false;
+  form.addEventListener('submit', () => { submitting = true; });
+  window.addEventListener('beforeunload', e => { if (!submitting && refresh() > 0) { e.preventDefault(); e.returnValue = ''; } });
+
+  form.querySelectorAll('[data-tickers]').forEach(btn => btn.addEventListener('click', () => {
+    const merged = [...new Set([...tickers(), ...btn.dataset.tickers.split(',').map(t => t.trim()).filter(Boolean)])];
+    watchlist.value = merged.join(', ');
+    refresh();
+  }));
+  document.getElementById('clear-watchlist').addEventListener('click', () => { watchlist.value = ''; refresh(); });
+
+  form.querySelectorAll('[data-risk]').forEach(btn => btn.addEventListener('click', () => {
+    const [pos, daily, stop, conf] = btn.dataset.risk.split(',');
+    form.querySelector('[name="max_position_pct"]').value = pos;
+    form.querySelector('[name="daily_loss_cap_pct"]').value = daily;
+    form.querySelector('[name="stop_loss_pct"]').value = stop;
+    form.querySelector('[name="min_confidence"]').value = conf;
+    refresh();
+  }));
+
+  // Highlight the section in view.
+  const links = document.querySelectorAll('#settings-index a');
+  if ('IntersectionObserver' in window && links.length) {
+    const obs = new IntersectionObserver(entries => {
+      entries.forEach(en => {
+        if (!en.isIntersecting) return;
+        links.forEach(a => { if (a.getAttribute('href') === '#' + en.target.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+      });
+    }, { rootMargin: '-30% 0px -60% 0px' });
+    form.querySelectorAll('section[id]').forEach(sec => obs.observe(sec));
   }
-  </script>
-
-  <!-- Risk limits -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5">
-    <h2 class="text-sm font-medium text-zinc-300 mb-3">Risk Limits</h2>
-
-    <!-- Risk profile presets -->
-    <div class="mb-4 space-y-2">
-      <p class="text-xs text-zinc-500">Load a risk profile:</p>
-      <div class="flex flex-wrap gap-2">
-        <button type="button"
-                onclick="applyRiskPreset(5, 1, 1.5, 65)"
-                class="text-xs rounded border border-emerald-800 bg-emerald-950/40 hover:bg-emerald-900/50 hover:border-emerald-600 px-3 py-1 text-emerald-400 transition-colors">
-          Conservative
-        </button>
-        <button type="button"
-                onclick="applyRiskPreset(10, 2, 2, 60)"
-                class="text-xs rounded border border-yellow-800 bg-yellow-950/40 hover:bg-yellow-900/50 hover:border-yellow-600 px-3 py-1 text-yellow-400 transition-colors">
-          Medium
-        </button>
-        <button type="button"
-                onclick="applyRiskPreset(20, 5, 3, 55)"
-                class="text-xs rounded border border-red-800 bg-red-950/40 hover:bg-red-900/50 hover:border-red-600 px-3 py-1 text-red-400 transition-colors">
-          Aggressive
-        </button>
-      </div>
-    </div>
-
-    <script>
-    function applyRiskPreset(maxPos, dailyLoss, stopLoss, minConf) {
-      document.querySelector('[name="max_position_pct"]').value = maxPos;
-      document.querySelector('[name="daily_loss_cap_pct"]').value = dailyLoss;
-      document.querySelector('[name="stop_loss_pct"]').value = stopLoss;
-      document.querySelector('[name="min_confidence"]').value = minConf;
-    }
-    </script>
-
-    <div class="grid grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.max_position_pct.label }}</label>
-        {{ form.max_position_pct }}
-        <p class="text-xs text-zinc-600 mt-1">Max % of portfolio per position</p>
-      </div>
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.daily_loss_cap_pct.label }}</label>
-        {{ form.daily_loss_cap_pct }}
-        <p class="text-xs text-zinc-600 mt-1">Halt trading when daily loss reaches this %</p>
-      </div>
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.stop_loss_pct.label }}</label>
-        {{ form.stop_loss_pct }}
-        <p class="text-xs text-zinc-600 mt-1">Per-trade stop loss %</p>
-      </div>
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.min_confidence.label }}</label>
-        {{ form.min_confidence }}
-        <p class="text-xs text-zinc-600 mt-1">Minimum model confidence to act on a signal</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- Portfolio exposure caps -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5">
-    <h2 class="text-sm font-medium text-zinc-300 mb-3">Portfolio Exposure Caps</h2>
-    <div class="grid grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.max_total_long_pct.label }}</label>
-        {{ form.max_total_long_pct }}
-        <p class="text-xs text-zinc-600 mt-1">Max total long exposure as % of equity</p>
-      </div>
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.max_total_short_pct.label }}</label>
-        {{ form.max_total_short_pct }}
-        <p class="text-xs text-zinc-600 mt-1">Max total short exposure as % of equity</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- Order execution -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
-    <h2 class="text-sm font-medium text-zinc-300 mb-2">Order Execution</h2>
-    <div class="flex items-center justify-between">
-      <div>
-        <label class="text-sm text-white">{{ form.use_limit_orders.label }}</label>
-        <p class="text-xs text-zinc-500 mt-0.5">Submit limit orders instead of market orders on entry.</p>
-      </div>
-      {{ form.use_limit_orders }}
-    </div>
-    <div class="border-t border-zinc-800 pt-4">
-      <label class="block text-xs text-zinc-400 mb-1">{{ form.limit_slippage_pct.label }}</label>
-      {{ form.limit_slippage_pct }}
-      <p class="text-xs text-zinc-600 mt-1">Offset above/below mid-price (%) for the limit price. Only applies when limit orders are enabled.</p>
-    </div>
-  </div>
-
-  <!-- Take-profit exits -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5">
-    <h2 class="text-sm font-medium text-zinc-300 mb-3">Partial Take-Profit Exits</h2>
-    <p class="text-xs text-zinc-500 mb-4">Set to 0 to disable. TP1 closes 50% of the position; TP2 closes the remainder.</p>
-    <div class="grid grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.take_profit_1_pct.label }}</label>
-        {{ form.take_profit_1_pct }}
-        <p class="text-xs text-zinc-600 mt-1">Close 50% when unrealised gain reaches this %</p>
-      </div>
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.take_profit_2_pct.label }}</label>
-        {{ form.take_profit_2_pct }}
-        <p class="text-xs text-zinc-600 mt-1">Close rest when unrealised gain reaches this %</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- Congress mode -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
-    <h2 class="text-sm font-medium text-zinc-300 mb-2">Congressional Trade Signal (Pelosi Mode)</h2>
-    <div class="flex items-center justify-between">
-      <div>
-        <label class="text-sm text-white">{{ form.congress_mode.label }}</label>
-        <p class="text-xs text-zinc-500 mt-0.5">Require a recent congressional purchase disclosure before taking a LONG signal on that ticker.</p>
-      </div>
-      {{ form.congress_mode }}
-    </div>
-    <div class="border-t border-zinc-800 pt-4">
-      <label class="block text-xs text-zinc-400 mb-1">{{ form.congress_politicians_text.label }}</label>
-      {{ form.congress_politicians_text }}
-      <p class="text-xs text-zinc-600 mt-1">Comma-separated list of politician names to track (e.g. Nancy Pelosi, Dan Goldman). Leave blank to track all.</p>
-    </div>
-    <div>
-      <label class="block text-xs text-zinc-400 mb-1">{{ form.congress_lookback_days.label }}</label>
-      {{ form.congress_lookback_days }}
-      <p class="text-xs text-zinc-600 mt-1">How many days back to look for a matching trade disclosure.</p>
-    </div>
-  </div>
-
-  <!-- Government awards boost -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-5 space-y-4">
-    <h2 class="text-sm font-medium text-zinc-300 mb-2">Government Awards Boost (USASpending.gov)</h2>
-    <div class="flex items-center justify-between">
-      <div>
-        <label class="text-sm text-white">{{ form.gov_awards_mode.label }}</label>
-        <p class="text-xs text-zinc-500 mt-0.5">When enabled, LONG signal confidence is boosted if a recent government grant or award is on record for that company via the USASpending.gov public API.</p>
-      </div>
-      {{ form.gov_awards_mode }}
-    </div>
-    <div class="border-t border-zinc-800 pt-4 grid grid-cols-2 gap-4">
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.gov_awards_lookback_days.label }}</label>
-        {{ form.gov_awards_lookback_days }}
-        <p class="text-xs text-zinc-600 mt-1">Days back to check for a matching award.</p>
-      </div>
-      <div>
-        <label class="block text-xs text-zinc-400 mb-1">{{ form.gov_awards_confidence_boost.label }}</label>
-        {{ form.gov_awards_confidence_boost }}
-        <p class="text-xs text-zinc-600 mt-1">Percentage points added to confidence when an award is found.</p>
-      </div>
-    </div>
-  </div>
-
-  <!-- Form errors -->
-  {% if form.errors %}
-  <div class="rounded-lg border border-red-800 bg-red-950/50 px-4 py-3 text-sm text-red-400">
-    <p class="font-medium mb-1">Please correct the following errors:</p>
-    {% for field in form %}{% for error in field.errors %}
-    <p>{{ field.label }}: {{ error }}</p>
-    {% endfor %}{% endfor %}
-  </div>
-  {% endif %}
-
-  <div class="flex gap-3">
-    <button type="submit"
-            class="rounded bg-indigo-600 hover:bg-indigo-500 px-5 py-2 text-sm font-medium text-white transition-colors">
-      Save Settings
-    </button>
-    <a href="{% url 'dashboard:home' %}"
-       class="rounded border border-zinc-700 hover:border-zinc-500 px-5 py-2 text-sm text-zinc-400 hover:text-white transition-colors">
-      Cancel
-    </a>
-  </div>
-</form>
+  refresh();
+})();
+</script>
 {% endblock %}

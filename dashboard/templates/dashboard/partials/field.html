@@ -1,0 +1,7 @@
+{# One labelled form field. Pass `field` and optional `help`. #}
+<div class="min-w-0" data-field="{{ field.html_name }}">
+  <label for="{{ field.id_for_label }}" class="field-label">{{ field.label }}</label>
+  {{ field }}
+  {% if help %}<p class="field-help">{{ help }}</p>{% endif %}
+  {% for error in field.errors %}<p class="mt-1 text-xs text-red-400">{{ error }}</p>{% endfor %}
+</div>
