@@ -22,23 +22,17 @@ _trading_client: TradingClient | None = None
 
 
 def _get_trading_client(force_paper: bool = False) -> TradingClient:
+    """Return the cached Alpaca client. Always paper; ALPACA_PAPER is ignored.
+
+    force_paper is kept for call-site compatibility.
+    """
     global _trading_client
-    # Reset cached client if shadow mode state may have changed.
-    # Shadow mode forces paper=True regardless of ALPACA_PAPER env var.
-    api_key = os.environ['ALPACA_API_KEY']
-    secret_key = os.environ['ALPACA_SECRET_KEY']
-    paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
-    if not paper and not force_paper:
-        try:
-            from strategy.risk import get_active_config
-            cfg = get_active_config()
-            if cfg.shadow_mode:
-                force_paper = True
-        except Exception:
-            pass
-    use_paper = paper or force_paper
     if _trading_client is None:
-        _trading_client = TradingClient(api_key, secret_key, paper=use_paper)
+        _trading_client = TradingClient(
+            os.environ['ALPACA_API_KEY'],
+            os.environ['ALPACA_SECRET_KEY'],
+            paper=True,  # paper only
+        )
     return _trading_client
 
 

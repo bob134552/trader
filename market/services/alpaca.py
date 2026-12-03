@@ -7,7 +7,6 @@ Stores results into the market.Bar / market.Symbol tables.
 Requires these env vars (loaded via python-dotenv in settings.py):
     ALPACA_API_KEY
     ALPACA_SECRET_KEY
-    ALPACA_PAPER  (True / False)
 """
 
 import logging
@@ -50,7 +49,7 @@ def get_last_trading_day() -> date:
             _calendar_client = TradingClient(
                 os.environ['ALPACA_API_KEY'],
                 os.environ['ALPACA_SECRET_KEY'],
-                paper=os.environ.get('ALPACA_PAPER', 'True').lower() == 'true',
+                paper=True,  # paper only
             )
         today = date.today()
         # Fetch up to the day before today so we only get completed sessions.

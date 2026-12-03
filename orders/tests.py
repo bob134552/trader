@@ -42,3 +42,15 @@ class CalculateQtyTests(TestCase):
     @patch(PRICE, return_value=None)
     def test_missing_price_gives_zero(self, _):
         self.assertEqual(calculate_qty(self.signal, self.snapshot, 10.0), 0)
+
+
+class PaperOnlyTests(TestCase):
+    def test_executor_client_ignores_alpaca_paper_false(self):
+        from unittest import mock
+        import orders.executor as ex
+        env = {'ALPACA_API_KEY': 'k', 'ALPACA_SECRET_KEY': 's', 'ALPACA_PAPER': 'false'}
+        with mock.patch.dict('os.environ', env), \
+                mock.patch.object(ex, 'TradingClient') as tc, \
+                mock.patch.object(ex, '_trading_client', None):
+            ex._get_trading_client()
+        tc.assert_called_once_with('k', 's', paper=True)

@@ -349,10 +349,9 @@ def close_position(request, symbol):
     from alpaca.trading import TradingClient
     api_key = os.environ.get('ALPACA_API_KEY', '')
     secret_key = os.environ.get('ALPACA_SECRET_KEY', '')
-    paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
 
     try:
-        client = TradingClient(api_key, secret_key, paper=paper)
+        client = TradingClient(api_key, secret_key, paper=True)  # paper only
         client.close_position(symbol)
         messages.success(request, f'{symbol} position closed.')
     except Exception as exc:
@@ -375,7 +374,6 @@ def close_all_profitable(request):
     from alpaca.trading import TradingClient
     api_key = os.environ.get('ALPACA_API_KEY', '')
     secret_key = os.environ.get('ALPACA_SECRET_KEY', '')
-    paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
 
     profitable = Position.objects.filter(unrealized_pnl__gt=0)
     if not profitable.exists():
@@ -385,7 +383,7 @@ def close_all_profitable(request):
             return response
         return redirect('dashboard:positions')
 
-    client = TradingClient(api_key, secret_key, paper=paper)
+    client = TradingClient(api_key, secret_key, paper=True)  # paper only
     closed, failed = [], []
     for pos in profitable:
         try:

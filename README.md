@@ -95,7 +95,6 @@ Open `.env` in the project root and fill in your values:
 SECRET_KEY=replace-this-with-a-long-random-string
 ALPACA_API_KEY=your-alpaca-api-key-id
 ALPACA_SECRET_KEY=your-alpaca-secret-key
-ALPACA_PAPER=True
 ```
 
 Generate a secure `SECRET_KEY`:
@@ -104,7 +103,7 @@ Generate a secure `SECRET_KEY`:
 python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
 ```
 
-**`ALPACA_PAPER`** — keep `True` until you have verified the system works end-to-end. Changing to `False` sends real orders to a live brokerage account.
+**Paper only.** Every Alpaca client is hard-coded to `paper=True`, so orders always go to your paper account. `ALPACA_PAPER` is no longer read. Use your paper key pair.
 
 > `.env` is in `.gitignore` and will never be committed.
 
@@ -394,7 +393,7 @@ These cover the risk engine (every veto rule), position sizing, the benchmark ma
 1. Run paper trading for at least **10 full market sessions** and compare live results to the backtest.
 2. Review every blocked and filled order in the admin.
 3. Set conservative risk limits first: `max_position_pct = 5`, `daily_loss_cap_pct = 1`.
-4. Only then set `ALPACA_PAPER=False` in `.env` and restart the server.
+4. Live trading is disabled in code: every `TradingClient(...)` is built with `paper=True`. Going live needs a deliberate code change to those calls, not an env flag.
 5. Alpaca's paper and live environments use separate API keys — generate a new key pair in the **Live Trading** section of the Alpaca dashboard.
 
 > The app submits market orders only. For live trading, consider adding bracket orders (stop loss + take profit) in `orders/executor.py` before going live.
