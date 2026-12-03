@@ -51,3 +51,20 @@ def buy_and_hold_equity(prices: pd.DataFrame, cash: float) -> pd.Series:
         return pd.Series(dtype=float)
     shares = (cash / prices.shape[1]) / prices.iloc[0]
     return (prices * shares).sum(axis=1)
+
+
+def equity_curve_points(equity: pd.Series, max_points: int = 1000) -> list[list]:
+    """
+    Daily equity as [[YYYY-MM-DD, value], ...] for storing with a BacktestRun.
+
+    Keeps the last value per day and thins evenly to at most `max_points`
+    (always keeping the final day), so the JSON stays small.
+    """
+    if equity is None or len(equity) == 0:
+        return []
+    daily = equity.groupby(pd.to_datetime(equity.index).date).last()
+    step = max(1, -(-len(daily) // max_points))
+    picked = daily.iloc[::step]
+    if picked.index[-1] != daily.index[-1]:
+        picked = pd.concat([picked, daily.iloc[[-1]]])
+    return [[d.isoformat(), round(float(v), 2)] for d, v in picked.items()]

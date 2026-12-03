@@ -13,6 +13,19 @@ from .views import _performance_stats, _pnl_by_symbol, _positions_context
 
 class LoggedInTestCase(TestCase):
     def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from . import model_health
+
+        # Keep page tests independent of any real reports/ on this machine.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(model_health, '_reports_dir', return_value=Path(tmp.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
         user = get_user_model().objects.create_user('bob', password='pw')
         self.client.force_login(user)
 
@@ -259,3 +272,129 @@ class PortfolioPagesTests(LoggedInTestCase):
     def test_news_page(self):
         resp = self.client.get(reverse('dashboard:news'))
         self.assertContains(resp, 'No news yet')
+
+
+class ResearchTests(LoggedInTestCase):
+    def setUp(self):
+        super().setUp()
+        import datetime
+
+        from django.utils import timezone
+
+        from market.models import Bar, Symbol
+
+        sym = Symbol.objects.create(ticker='NVDA')
+        now = timezone.now()
+        for i in range(5):
+            Bar.objects.create(symbol=sym, timestamp=now - datetime.timedelta(days=5 - i), open=100 + i,
+                               high=101 + i, low=99 + i, close=100.5 + i, volume=1000, timeframe=Bar.TIMEFRAME_1D)
+        sig = Signal.objects.create(symbol='NVDA', direction=Signal.LONG, confidence=63.25, acted_on=True)
+        Signal.objects.filter(pk=sig.pk).update(created_at=now - datetime.timedelta(days=3))
+        Signal.objects.create(symbol='NVDA', direction=Signal.SHORT, confidence=51, acted_on=False)
+
+    def test_page_has_candles_and_only_acted_markers(self):
+        resp = self.client.get(reverse('dashboard:research_symbol', args=['nvda']))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.context['chart_data']
+        self.assertEqual(len(data['candles']), 5)
+        self.assertEqual([m['direction'] for m in data['markers']], ['LONG'])
+        self.assertContains(resp, 'Run model')
+        self.assertNotContains(resp, 'tradingview')
+
+    def test_default_symbol_and_empty_universe(self):
+        resp = self.client.get(reverse('dashboard:research'))
+        self.assertEqual(resp.context['selected'], 'NVDA')
+        from market.models import Symbol
+        Symbol.objects.all().delete()
+        resp = self.client.get(reverse('dashboard:research'))
+        self.assertContains(resp, 'No symbols yet')
+
+    def test_old_urls_redirect(self):
+        self.assertRedirects(self.client.get(reverse('dashboard:market') + '?symbol=aapl'),
+                             reverse('dashboard:research_symbol', args=['AAPL']), fetch_redirect_response=False)
+        self.assertRedirects(self.client.post(reverse('dashboard:query'), {'ticker': 'msft'}),
+                             reverse('dashboard:research_symbol', args=['MSFT']), fetch_redirect_response=False)
+
+    def test_predict_partial(self):
+        from unittest import mock
+        fake = {'ticker': 'NVDA', 'direction': 'LONG', 'confidence': 58.7, 'features': {'rsi_14': 63.2},
+                'drivers': [{'feature': 'ret_10d', 'shap': 0.041}], 'sentiment': None}
+        with mock.patch('dashboard.views._predict_symbol', return_value=fake):
+            resp = self.client.post(reverse('dashboard:research_predict', args=['NVDA']))
+        self.assertContains(resp, '58.7%')
+        self.assertContains(resp, "won't trade")
+        self.assertContains(resp, 'ret_10d')
+        self.assertEqual(self.client.get(reverse('dashboard:research_predict', args=['NVDA'])).status_code, 405)
+
+
+class BacktestPageTests(LoggedInTestCase):
+    def _run(self, **metrics):
+        import datetime
+
+        from strategy.models import BacktestRun
+        return BacktestRun.objects.create(
+            symbols=['AAPL', 'MSFT'], start_date=datetime.date(2020, 1, 1), end_date=datetime.date(2024, 12, 31),
+            windows=3, initial_cash=100000, final_equity=150000, total_return_pct=50, sharpe_ratio=0.9,
+            max_drawdown_pct=-20, total_trades=1200, metrics_json=metrics, model_version='lgbm_x.pkl')
+
+    def test_list_and_detail(self):
+        stats = lambda c: {'total_return_pct': c * 4, 'cagr_pct': c, 'sharpe': 0.8, 'max_drawdown_pct': -25.0, 'days': 1000}
+        run = self._run(comparison={'strategy': stats(10.0), 'spy_buy_hold': stats(12.5), 'symbols_buy_hold': stats(9.0)},
+                        equity_curve=[['2020-01-02', 100000.0], ['2024-12-31', 150000.0]],
+                        pybroker={'sharpe': 0.91, 'max_drawdown_date': '2022-06-16'})
+        resp = self.client.get(reverse('dashboard:backtests'))
+        self.assertContains(resp, '-2.50 pts')
+        self.assertContains(resp, 'No evaluation yet')
+        resp = self.client.get(reverse('dashboard:backtest_detail', args=[run.run_id]))
+        self.assertContains(resp, 'vs SPY -2.50 pts/yr')
+        self.assertContains(resp, 'vs equal-weight +1.00 pts/yr')
+        self.assertContains(resp, 'curve-data')
+        self.assertContains(resp, 'max_drawdown_date')
+
+    def test_sma_run_without_spy(self):
+        run = self._run(strategy='sma_crossover', params={'fast': 20, 'slow': 50},
+                        comparison={'strategy': {'total_return_pct': 1, 'cagr_pct': 1, 'sharpe': 1, 'max_drawdown_pct': -1}})
+        resp = self.client.get(reverse('dashboard:backtest_detail', args=[run.run_id]))
+        self.assertContains(resp, 'Sma crossover')
+        self.assertContains(resp, 'No curve stored')
+
+    def test_evaluation_summary_card(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from . import model_health
+        folds = [{'fold': i, 'test_start': '2016-01-01', 'test_end': '2017-12-31', 'ic_mean': 0.05,
+                  'auc_up_edge': 0.5, 'cagr_pct': 10, 'ew_bh_cagr_pct': 9} for i in range(5)]
+        report = {'variants': {
+            'v1': {'summary': {'auc_up_edge': 0.5}, 'folds': [{k: v for k, v in f.items() if k != 'ic_mean'} for f in folds],
+                   'beat_ew_folds': 0, 'alpha': {'alpha_t': -1.55}},
+            'v3_xs': {'summary': {'ic_t_pooled': 2.18}, 'folds': folds, 'beat_ew_folds': 3,
+                      'alpha': {'alpha_t': 1.18},
+                      'holdout': {'row': {'test_start': '2025-01-01', 'ic_mean': -0.03}}},
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'eval_20261203_101500.json').write_text(json.dumps(report))
+            with mock.patch.object(model_health, '_reports_dir', return_value=Path(tmp)):
+                summary = model_health.evaluation_summary()
+                resp = self.client.get(reverse('dashboard:backtests'))
+        v3 = next(v for v in summary['variants'] if v['name'] == 'v3_xs')
+        self.assertEqual([c['ok'] for c in v3['checks']], [False, False, False, False])
+        self.assertEqual(v3['checks'][0]['value'], '0.050 · t 2.18')
+        self.assertContains(resp, 'Fails the bar', count=2)
+        self.assertContains(resp, 'live')
+
+
+class EquityCurvePointsTests(TestCase):
+    def test_daily_last_and_thinning(self):
+        import pandas as pd
+
+        from strategy.benchmark import equity_curve_points
+        idx = pd.date_range('2024-01-01', periods=3000, freq='D')
+        eq = pd.Series(range(3000), index=idx, dtype=float)
+        pts = equity_curve_points(eq, max_points=1000)
+        self.assertLessEqual(len(pts), 1001)
+        self.assertEqual(pts[0], ['2024-01-01', 0.0])
+        self.assertEqual(pts[-1][1], 2999.0)
+        self.assertEqual(equity_curve_points(pd.Series(dtype=float)), [])

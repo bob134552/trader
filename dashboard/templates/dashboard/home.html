@@ -99,7 +99,7 @@
     <ul class="flex flex-col gap-1.5">
       {% for row in pnl_bars %}
       <li class="grid grid-cols-[3.5rem_1fr_6.5rem] items-center gap-2 text-xs" title="{{ row.symbol }}: {{ row.pnl|floatformat:2 }}">
-        <a href="{% url 'dashboard:market' %}?symbol={{ row.symbol }}" class="font-mono font-semibold text-zinc-200 hover:text-white">{{ row.symbol }}</a>
+        <a href="{% url 'dashboard:research_symbol' row.symbol %}" class="font-mono font-semibold text-zinc-200 hover:text-white">{{ row.symbol }}</a>
         <span class="relative h-3.5">
           <span class="absolute inset-y-0 left-1/2 w-px bg-zinc-700"></span>
           <span class="absolute top-0.5 h-2.5 {% if row.pnl >= 0 %}left-1/2 rounded-r bg-emerald-500/80{% else %}right-1/2 rounded-l bg-red-500/80{% endif %}"

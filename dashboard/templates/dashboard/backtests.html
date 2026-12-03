@@ -3,96 +3,108 @@
 {% block title %}Backtests{% endblock %}
 
 {% block content %}
-<div class="flex items-center justify-between mb-6">
-  <h1 class="text-xl font-semibold">Backtest History</h1>
-  <span class="text-xs text-zinc-500">
-    Run: <code class="font-mono">python manage.py run_backtest</code>
-  </span>
+<div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-xl font-semibold">Backtests</h1>
+  <span class="text-xs text-zinc-500">New run: <code class="font-mono text-zinc-400">python manage.py run_backtest</code></span>
 </div>
 
+<!-- Model evaluation (evaluate_model) -->
+<section class="card mb-5" aria-labelledby="eval-title">
+  <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <h2 id="eval-title" class="card-title">Model evaluation</h2>
+    {% if evaluation %}<span class="font-mono text-xs text-zinc-500">{{ evaluation.file }} · {{ evaluation.date }}</span>{% endif %}
+  </div>
+  {% if evaluation %}
+  <p class="mb-4 max-w-3xl text-sm text-zinc-400">Out-of-sample walk-forward results from <code class="text-zinc-300">evaluate_model</code>. A model goes live only if it passes every check.</p>
+  <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+    {% for v in evaluation.variants %}
+    <article class="min-w-0 rounded-md border {% if v.live %}border-indigo-500/60{% else %}border-zinc-800{% endif %} bg-zinc-950/40 p-3">
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h3 class="font-mono text-sm font-semibold">{{ v.name }}{% if v.live %} <span class="ml-1 rounded bg-indigo-500/15 px-1.5 py-0.5 font-sans text-[11px] font-medium text-indigo-300">live</span>{% endif %}</h3>
+        {% if v.passes %}<span class="pill pill-ok"><span class="pill-dot"></span>Passes</span>
+        {% else %}<span class="pill pill-bad"><span class="pill-dot"></span>Fails the bar</span>{% endif %}
+      </div>
+      <ul class="divide-y divide-zinc-800 text-xs">
+        {% for c in v.checks %}
+        <li class="flex items-center gap-2 py-1.5">
+          <span class="ic {% if c.ok %}ic-ok{% else %}ic-bad{% endif %}" aria-label="{% if c.ok %}pass{% else %}fail{% endif %}">{% if c.ok %}✓{% else %}✕{% endif %}</span>
+          <span class="min-w-0 flex-1 text-zinc-300">{{ c.label }}</span>
+          <span class="font-mono text-zinc-200">{{ c.value }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if v.folds %}
+      <details class="mt-2">
+        <summary class="cursor-pointer text-xs text-zinc-400 hover:text-white">Folds</summary>
+        <div class="relative mt-2 overflow-x-auto">
+          <table class="w-full font-mono text-xs">
+            <thead class="text-zinc-500"><tr>
+              <th class="py-1 pr-2 text-left font-normal">Test dates</th>
+              <th class="py-1 pr-2 text-right font-normal">{% if v.folds.0.ic is not None %}IC{% else %}AUC{% endif %}</th>
+              <th class="py-1 pr-2 text-right font-normal">CAGR</th>
+              <th class="py-1 text-right font-normal">EW B&amp;H</th>
+            </tr></thead>
+            <tbody>
+              {% for f in v.folds %}
+              <tr class="border-t border-zinc-800">
+                <td class="whitespace-nowrap py-1 pr-2 text-zinc-400">{{ f.test_start|slice:":7" }} → {{ f.test_end|slice:":7" }}</td>
+                <td class="py-1 pr-2 text-right">{% if f.ic is not None %}{{ f.ic|floatformat:3 }}{% else %}{{ f.auc|floatformat:3 }}{% endif %}</td>
+                <td class="py-1 pr-2 text-right {% if f.cagr > f.ew %}text-emerald-400{% else %}text-red-400{% endif %}">{{ f.cagr|floatformat:1 }}%</td>
+                <td class="py-1 text-right text-zinc-400">{{ f.ew|floatformat:1 }}%</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-sm text-zinc-500">No evaluation yet. Run <code class="text-zinc-300">python manage.py evaluate_model</code> to test the model out of sample. Its report lands in <code class="text-zinc-300">reports/</code> and shows here.</p>
+  {% endif %}
+</section>
+
+<!-- Backtest runs -->
+<h2 class="mb-2 text-sm font-semibold text-zinc-200">Backtest runs</h2>
 {% if runs %}
-<div class="bg-zinc-900 rounded-lg border border-zinc-800 overflow-x-auto">
+<div class="relative overflow-x-auto rounded-lg border border-zinc-800">
   <table class="w-full text-sm">
-    <thead>
-      <tr class="border-b border-zinc-800 text-xs text-zinc-500 uppercase tracking-wider">
-        <th class="text-left px-4 py-3">Date</th>
-        <th class="text-left px-4 py-3">Symbols</th>
-        <th class="text-left px-4 py-3">Period</th>
-        <th class="text-right px-4 py-3">Return</th>
-        <th class="text-right px-4 py-3">Sharpe</th>
-        <th class="text-right px-4 py-3">Max DD</th>
-        <th class="text-right px-4 py-3">Win Rate</th>
-        <th class="text-right px-4 py-3">Trades</th>
-        <th class="text-left px-4 py-3">Model</th>
+    <thead class="bg-zinc-900 text-xs uppercase tracking-wide text-zinc-400">
+      <tr>
+        <th class="px-4 py-2.5 text-left font-medium">Run</th>
+        <th class="px-4 py-2.5 text-left font-medium">Period</th>
+        <th class="px-4 py-2.5 text-right font-medium">Return</th>
+        <th class="px-4 py-2.5 text-right font-medium">vs SPY / yr</th>
+        <th class="px-4 py-2.5 text-right font-medium">Sharpe</th>
+        <th class="px-4 py-2.5 text-right font-medium">Max DD</th>
+        <th class="px-4 py-2.5 text-right font-medium">Fills</th>
       </tr>
     </thead>
-    <tbody>
-      {% for run in runs %}
-      <tr class="border-b border-zinc-800/50 hover:bg-zinc-800/40 transition-colors cursor-pointer"
-          onclick="toggleDetail('{{ run.run_id }}')">
-        <td class="px-4 py-3 text-zinc-300 whitespace-nowrap">
-          {{ run.created_at|date:"Y-m-d H:i" }}
+    <tbody class="divide-y divide-zinc-800">
+      {% for r in runs %}
+      <tr class="bg-zinc-950 transition-colors hover:bg-zinc-900">
+        <td class="px-4 py-2.5">
+          <a href="{% url 'dashboard:backtest_detail' r.run.run_id %}" class="font-medium text-zinc-100 hover:text-indigo-300">{{ r.name }}</a>
+          <p class="max-w-xs truncate text-xs text-zinc-500" title="{{ r.run.symbols|join:', ' }}">{% if r.run.model_version %}<span class="font-mono">{{ r.run.model_version }}</span> · {% endif %}{{ r.run.symbols|length }} symbol{{ r.run.symbols|length|pluralize }} · {{ r.run.symbols|slice:":4"|join:" " }}{% if r.run.symbols|length > 4 %} …{% endif %}</p>
         </td>
-        <td class="px-4 py-3 text-zinc-400 max-w-xs truncate">
-          {{ run.symbols|join:", " }}
+        <td class="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-zinc-400">{{ r.run.start_date|date:"Y-m-d" }} → {{ r.run.end_date|date:"Y-m-d" }}</td>
+        <td class="px-4 py-2.5 text-right font-mono {% if r.run.total_return_pct >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">{% if r.run.total_return_pct >= 0 %}+{% endif %}{{ r.run.total_return_pct|floatformat:2 }}%</td>
+        <td class="px-4 py-2.5 text-right font-mono">
+          {% if r.vs_spy is not None %}<span class="{% if r.vs_spy >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">{% if r.vs_spy >= 0 %}+{% endif %}{{ r.vs_spy|floatformat:2 }} pts</span>{% else %}<span class="text-zinc-600">—</span>{% endif %}
         </td>
-        <td class="px-4 py-3 text-zinc-400 whitespace-nowrap">
-          {{ run.start_date }} — {{ run.end_date }}
-        </td>
-        <td class="px-4 py-3 text-right font-mono font-semibold
-          {% if run.total_return_pct >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
-          {% if run.total_return_pct >= 0 %}+{% endif %}{{ run.total_return_pct|floatformat:2 }}%
-        </td>
-        <td class="px-4 py-3 text-right font-mono text-zinc-300">
-          {{ run.sharpe_ratio|floatformat:2|default:"—" }}
-        </td>
-        <td class="px-4 py-3 text-right font-mono text-zinc-300">
-          {% if run.max_drawdown_pct %}{{ run.max_drawdown_pct|floatformat:2 }}%{% else %}—{% endif %}
-        </td>
-        <td class="px-4 py-3 text-right font-mono
-          {% if run.win_rate_pct %}{% if run.win_rate_pct >= 50 %}text-green-400{% else %}text-red-400{% endif %}{% else %}text-zinc-500{% endif %}">
-          {% if run.win_rate_pct %}{{ run.win_rate_pct|floatformat:1 }}%{% else %}—{% endif %}
-        </td>
-        <td class="px-4 py-3 text-right text-zinc-400">{{ run.total_trades }}</td>
-        <td class="px-4 py-3 font-mono text-xs text-zinc-500 max-w-xs truncate">
-          {{ run.model_version|default:"—" }}
-        </td>
-      </tr>
-      <!-- Expandable metrics detail row -->
-      <tr id="detail-{{ run.run_id }}" class="hidden bg-zinc-800/30">
-        <td colspan="9" class="px-4 py-3">
-          <div class="text-xs text-zinc-400 space-y-1">
-            <p class="font-medium text-zinc-300 mb-2">
-              Full metrics — {{ run.windows }} walk-forward window{{ run.windows|pluralize }}
-              &middot; ${{ run.initial_cash|floatformat:0 }} initial cash
-              &rarr; ${{ run.final_equity|floatformat:2 }}
-            </p>
-            {% if run.metrics_json %}
-            <pre class="overflow-x-auto bg-zinc-900 rounded p-2 text-xs text-zinc-400 max-h-48">{{ run.metrics_json|safe }}</pre>
-            {% else %}
-            <p class="text-zinc-600">No per-window metrics recorded.</p>
-            {% endif %}
-          </div>
-        </td>
+        <td class="px-4 py-2.5 text-right font-mono text-zinc-300">{{ r.run.sharpe_ratio|floatformat:2|default:"—" }}</td>
+        <td class="px-4 py-2.5 text-right font-mono text-zinc-300">{% if r.run.max_drawdown_pct is not None %}{{ r.run.max_drawdown_pct|floatformat:2 }}%{% else %}—{% endif %}</td>
+        <td class="px-4 py-2.5 text-right font-mono text-zinc-400">{{ r.run.total_trades|floatformat:"0g" }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
-
-<script>
-function toggleDetail(id) {
-  const row = document.getElementById('detail-' + id);
-  if (row) row.classList.toggle('hidden');
-}
-</script>
-
 {% else %}
-<div class="bg-zinc-900 rounded-lg border border-zinc-800 p-12 text-center">
-  <p class="text-zinc-500 mb-4">No backtests run yet.</p>
-  <p class="text-xs text-zinc-600 font-mono">
-    python manage.py run_backtest --symbols AAPL TSLA --windows 3
-  </p>
+<div class="card py-12 text-center text-sm text-zinc-500">
+  No backtests yet. <code class="font-mono text-zinc-400">python manage.py run_backtest --symbols AAPL TSLA --windows 3</code>
 </div>
 {% endif %}
 {% endblock %}

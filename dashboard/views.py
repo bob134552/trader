@@ -485,61 +485,93 @@ def toggle_trading(request):
     return redirect(next_url)
 
 
+def _run_summary(run) -> dict:
+    """Display fields for one BacktestRun: benchmark rows, curve, metrics."""
+    m = run.metrics_json or {}
+    comparison = m.get('comparison') or {}
+    labels = {'strategy': 'Strategy', 'spy_buy_hold': 'SPY buy & hold',
+              'symbols_buy_hold': 'Same symbols, equal-weight buy & hold'}
+    rows = [
+        {'key': k, 'label': labels.get(k, k), **v}
+        for k, v in comparison.items() if isinstance(v, dict)
+    ]
+    strat = comparison.get('strategy') or {}
+    verdicts = []
+    for key in ('spy_buy_hold', 'symbols_buy_hold'):
+        bench = comparison.get(key)
+        if strat and bench:
+            verdicts.append({
+                'label': 'vs SPY' if key == 'spy_buy_hold' else 'vs equal-weight',
+                'gap': strat.get('cagr_pct', 0) - bench.get('cagr_pct', 0),
+            })
+    pybroker = m.get('pybroker') or {}
+    return {
+        'run': run,
+        'name': (m.get('strategy') or '').replace('_', ' ').capitalize() or 'Model walk-forward',
+        'rows': rows,
+        'verdicts': verdicts,
+        'vs_spy': next((v['gap'] for v in verdicts if v['label'] == 'vs SPY'), None),
+        'curve': m.get('equity_curve') or [],
+        'activity': m.get('activity') or {},
+        'costs': m.get('costs') or {},
+        'params': m.get('params') or {},
+        'pybroker': sorted(pybroker.items()),
+    }
+
+
 @login_required
 def backtests(request):
-    runs = BacktestRun.objects.all()[:20]
-    return render(request, 'dashboard/backtests.html', {'runs': runs})
+    from .model_health import evaluation_summary
+    runs = [_run_summary(r) for r in BacktestRun.objects.all()[:30]]
+    return render(request, 'dashboard/backtests.html', {
+        'runs': runs,
+        'evaluation': evaluation_summary(),
+    })
+
+
+@login_required
+def backtest_detail(request, run_id):
+    from django.shortcuts import get_object_or_404
+    run = get_object_or_404(BacktestRun, run_id=run_id)
+    return render(request, 'dashboard/backtest_detail.html', _run_summary(run))
+
+
+def _predict_symbol(ticker: str) -> dict:
+    """Run the live model on stored bars for one ticker (no orders)."""
+    try:
+        from market.services.alpaca import bars_as_dataframe
+        from strategy.agent import load_model, predict
+
+        df = bars_as_dataframe(ticker)
+        if df is None or df.empty or len(df) < 60:
+            return {'error': f'Not enough daily bars stored for {ticker} (need 60).'}
+        pred = predict(df, model=load_model())
+        sentiment = None
+        try:
+            from strategy.tasks import _get_today_sentiment
+            sentiment = _get_today_sentiment(ticker)
+        except Exception:
+            pass
+        shap = (pred.get('features') or {}).get('shap_top3') or []
+        return {
+            'ticker': ticker,
+            'direction': pred['direction'],
+            'confidence': pred['confidence'],
+            'features': {k: v for k, v in (pred.get('features') or {}).items() if k != 'shap_top3'},
+            'drivers': shap,
+            'sentiment': sentiment,
+        }
+    except Exception as exc:
+        return {'error': str(exc)}
 
 
 @login_required
 def query_model(request):
-    """
-    Ad-hoc model prediction: user enters a ticker and gets back the current
-    direction, confidence, sentiment, and indicator snapshot.
-    """
-    result = None
-    ticker = ''
-    recent_signals = []
-
-    if request.method == 'POST':
-        ticker = request.POST.get('ticker', '').upper().strip()
-        if ticker:
-            try:
-                from market.services.alpaca import bars_as_dataframe
-                from strategy.agent import load_model, predict
-
-                df = bars_as_dataframe(ticker)
-                if df is None or df.empty or len(df) < 60:
-                    result = {'error': f'Not enough bars for {ticker}.'}
-                else:
-                    model = load_model()
-                    pred = predict(df, model=model)
-                    sentiment = None
-                    try:
-                        from strategy.tasks import _get_today_sentiment
-                        sentiment = _get_today_sentiment(ticker)
-                    except Exception:
-                        pass
-                    result = {
-                        'ticker': ticker,
-                        'direction': pred['direction'],
-                        'confidence': pred['confidence'],
-                        'features': pred['features'],
-                        'sentiment': sentiment,
-                    }
-            except Exception as exc:
-                result = {'error': str(exc)}
-
-        recent_signals = (
-            Signal.objects.filter(symbol=ticker)
-            .order_by('-created_at')[:10]
-        )
-
-    return render(request, 'dashboard/query.html', {
-        'ticker': ticker,
-        'result': result,
-        'recent_signals': recent_signals,
-    })
+    """Old /query/ page: send to the Research page for the ticker."""
+    ticker = (request.POST.get('ticker') or request.GET.get('ticker') or '').upper().strip()
+    if ticker:
+        return redirect('dashboard:research_symbol', symbol=ticker)
+    return redirect('dashboard:research')
 
 
 # --- HTMX partials -----------------------------------------------------------
@@ -628,61 +660,108 @@ def close_all_profitable(request):
     return redirect('dashboard:positions')
 
 
-# --- Market Watch ------------------------------------------------------------
+# --- Research ----------------------------------------------------------------
 
-# Map Alpaca ticker -> TradingView exchange prefix for common US markets.
-_TV_EXCHANGE_MAP = {
-    # Most US equities resolve correctly without a prefix.
-    # Only add overrides here for ambiguous tickers (e.g. those that clash
-    # with futures or forex symbols on TradingView).
-}
+def _universe() -> list[str]:
+    """Watchlist symbols, else all active symbols, sorted."""
+    watchlist = get_active_config().watchlist or []
+    # Guard against JSONField being stored as a raw string after data migration.
+    if isinstance(watchlist, str):
+        try:
+            watchlist = json.loads(watchlist)
+        except (ValueError, TypeError):
+            watchlist = []
+    if watchlist:
+        return sorted({str(t).upper() for t in watchlist})
+    return list(Symbol.objects.filter(active=True).values_list('ticker', flat=True).order_by('ticker'))
 
 
-def _tv_symbol(ticker: str) -> str:
-    prefix = _TV_EXCHANGE_MAP.get(ticker.upper())
-    if prefix:
-        return f'{prefix}:{ticker.upper()}'
-    # No prefix — TradingView auto-resolves the exchange for US equities.
-    return ticker.upper()
+def _price_chart_data(ticker: str, days: int = 730) -> dict:
+    """Daily candles from stored bars plus markers for signals that were acted on."""
+    import datetime
+
+    from django.utils import timezone
+
+    from market.models import Bar
+
+    since = timezone.now() - datetime.timedelta(days=days)
+    bars = (
+        Bar.objects
+        .filter(symbol__ticker=ticker, timeframe=Bar.TIMEFRAME_1D, timestamp__gte=since)
+        .order_by('timestamp')
+        .values_list('timestamp', 'open', 'high', 'low', 'close')
+    )
+    by_day = {}
+    for ts, o, h, l, c in bars:
+        by_day[ts.date().isoformat()] = {'open': o, 'high': h, 'low': l, 'close': c}
+    candles = [{'time': t, **v} for t, v in sorted(by_day.items())]
+
+    markers = []
+    if candles:
+        acted = (
+            Signal.objects
+            .filter(symbol=ticker, acted_on=True, created_at__gte=since)
+            .exclude(direction=Signal.HOLD)
+            .order_by('created_at')
+            .values_list('created_at', 'direction', 'confidence')
+        )
+        for created_at, direction, confidence in acted:
+            day = created_at.date().isoformat()
+            if day in by_day:
+                markers.append({'time': day, 'direction': direction, 'confidence': round(confidence, 1)})
+    return {'candles': candles, 'markers': markers}
+
+
+@login_required
+def research(request, symbol=None):
+    """
+    One page per ticker: price chart with the model's past calls, live
+    metrics, model call on demand, your position, recent signals and news.
+    """
+    symbols = _universe()
+    selected = (symbol or request.GET.get('symbol') or (symbols[0] if symbols else '')).upper().strip()
+    if not selected:
+        return render(request, 'dashboard/research.html', {'symbols': symbols, 'selected': ''})
+
+    position = Position.objects.filter(symbol=selected).first()
+    if position is not None:
+        cost_basis = abs(position.qty * position.avg_entry_price)
+        position.pnl_pct = (position.unrealized_pnl / cost_basis * 100) if cost_basis else None
+
+    news = [a for a in NewsArticle.objects.all()[:300] if selected in (a.tickers or [])][:8]
+    context = {
+        'symbols': symbols,
+        'selected': selected,
+        'in_universe': selected in symbols,
+        'chart_data': _price_chart_data(selected),
+        'position': position,
+        'recent_signals': Signal.objects.filter(symbol=selected).order_by('-created_at')[:10],
+        'news': news,
+        'min_confidence': float(get_active_config().min_confidence),
+    }
+    return render(request, 'dashboard/research.html', context)
+
+
+@login_required
+def research_predict(request, symbol):
+    """HTMX: run the model for one ticker and return the result card."""
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    from .model_health import live_model_health
+    return render(request, 'dashboard/partials/model_call.html', {
+        'result': _predict_symbol(symbol.upper()),
+        'model_health': live_model_health(),
+        'min_confidence': float(get_active_config().min_confidence),
+    })
 
 
 @login_required
 def market_watch(request):
-    """
-    Main market watch page.
-
-    Shows a TradingView chart for the selected symbol plus HTMX-polled
-    metrics cards. Defaults to the first symbol in the active watchlist,
-    or the first active Symbol in the DB.
-    """
-    from strategy.risk import get_active_config
-
-    config = get_active_config()
-    watchlist = config.watchlist or []
-    # Guard against JSONField being stored as a raw string after data migration.
-    if isinstance(watchlist, str):
-        import json as _json
-        try:
-            watchlist = _json.loads(watchlist)
-        except (ValueError, TypeError):
-            watchlist = []
-
-    # Fall back to all active symbols if watchlist is empty.
-    if watchlist:
-        symbols = sorted(watchlist)
-    else:
-        symbols = list(Symbol.objects.filter(active=True).values_list('ticker', flat=True).order_by('ticker'))
-
-    selected = request.GET.get('symbol', symbols[0] if symbols else '').upper()
-    if selected not in symbols and symbols:
-        selected = symbols[0]
-
-    context = {
-        'symbols': symbols,
-        'selected': selected,
-        'tv_symbol': _tv_symbol(selected) if selected else '',
-    }
-    return render(request, 'dashboard/market.html', context)
+    """Old /market/ page: send to the Research page."""
+    symbol = request.GET.get('symbol', '').upper().strip()
+    if symbol:
+        return redirect('dashboard:research_symbol', symbol=symbol)
+    return redirect('dashboard:research')
 
 
 @login_required

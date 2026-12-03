@@ -23,10 +23,9 @@
       <a href="{% url 'dashboard:home' %}" class="nav-link" {% if url_name == 'home' %}aria-current="page"{% endif %}>Overview</a>
       <a href="{% url 'dashboard:positions' %}" class="nav-link" {% if url_name == 'positions' or url_name == 'orders' or url_name == 'signals' %}aria-current="page"{% endif %}>Portfolio</a>
       <p class="nav-group">Research</p>
-      <a href="{% url 'dashboard:market' %}" class="nav-link" {% if url_name == 'market' %}aria-current="page"{% endif %}>Market</a>
-      <a href="{% url 'dashboard:query' %}" class="nav-link" {% if url_name == 'query' %}aria-current="page"{% endif %}>Query model</a>
+      <a href="{% url 'dashboard:research' %}" class="nav-link" {% if url_name == 'research' or url_name == 'research_symbol' %}aria-current="page"{% endif %}>Ticker research</a>
       <a href="{% url 'dashboard:news' %}" class="nav-link" {% if url_name == 'news' %}aria-current="page"{% endif %}>News</a>
-      <a href="{% url 'dashboard:backtests' %}" class="nav-link" {% if url_name == 'backtests' %}aria-current="page"{% endif %}>Backtests</a>
+      <a href="{% url 'dashboard:backtests' %}" class="nav-link" {% if url_name == 'backtests' or url_name == 'backtest_detail' %}aria-current="page"{% endif %}>Backtests</a>
       <p class="nav-group">Setup</p>
       <a href="{% url 'dashboard:settings' %}" class="nav-link" {% if url_name == 'settings' %}aria-current="page"{% endif %}>Settings</a>
     </nav>
@@ -78,10 +77,9 @@
       <nav class="flex gap-1 overflow-x-auto border-t border-zinc-800 px-3 py-1.5 md:hidden" aria-label="Main">
         <a href="{% url 'dashboard:home' %}" class="nav-link shrink-0" {% if url_name == 'home' %}aria-current="page"{% endif %}>Overview</a>
         <a href="{% url 'dashboard:positions' %}" class="nav-link shrink-0" {% if url_name == 'positions' or url_name == 'orders' or url_name == 'signals' %}aria-current="page"{% endif %}>Portfolio</a>
-        <a href="{% url 'dashboard:market' %}" class="nav-link shrink-0" {% if url_name == 'market' %}aria-current="page"{% endif %}>Market</a>
-        <a href="{% url 'dashboard:query' %}" class="nav-link shrink-0" {% if url_name == 'query' %}aria-current="page"{% endif %}>Query</a>
+        <a href="{% url 'dashboard:research' %}" class="nav-link shrink-0" {% if url_name == 'research' or url_name == 'research_symbol' %}aria-current="page"{% endif %}>Research</a>
         <a href="{% url 'dashboard:news' %}" class="nav-link shrink-0" {% if url_name == 'news' %}aria-current="page"{% endif %}>News</a>
-        <a href="{% url 'dashboard:backtests' %}" class="nav-link shrink-0" {% if url_name == 'backtests' %}aria-current="page"{% endif %}>Backtests</a>
+        <a href="{% url 'dashboard:backtests' %}" class="nav-link shrink-0" {% if url_name == 'backtests' or url_name == 'backtest_detail' %}aria-current="page"{% endif %}>Backtests</a>
         <a href="{% url 'dashboard:settings' %}" class="nav-link shrink-0" {% if url_name == 'settings' %}aria-current="page"{% endif %}>Settings</a>
       </nav>
     </header>

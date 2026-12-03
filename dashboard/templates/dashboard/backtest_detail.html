@@ -1,0 +1,116 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block title %}Backtest {{ name }}{% endblock %}
+
+{% block extra_head %}
+<script src="{% static 'dashboard/vendor/lightweight-charts-4.2.3.js' %}"></script>
+{% endblock %}
+
+{% block content %}
+<a href="{% url 'dashboard:backtests' %}" class="text-xs text-indigo-400 hover:text-indigo-300">← Backtests</a>
+<div class="mb-5 mt-2 flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <h1 class="text-xl font-semibold">{{ name }}</h1>
+    <p class="mt-1 font-mono text-xs text-zinc-500">
+      {{ run.start_date|date:"Y-m-d" }} → {{ run.end_date|date:"Y-m-d" }} · {{ run.windows }} walk-forward window{{ run.windows|pluralize }}
+      · ${{ run.initial_cash|floatformat:"0g" }} → ${{ run.final_equity|floatformat:"2g" }} · run {{ run.created_at|date:"Y-m-d H:i" }}
+    </p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    {% for v in verdicts %}
+    <span class="pill font-mono {% if v.gap >= 0 %}pill-ok{% else %}pill-bad{% endif %}">{{ v.label }} {% if v.gap >= 0 %}+{% endif %}{{ v.gap|floatformat:2 }} pts/yr</span>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Strategy vs benchmarks -->
+<section class="card mb-4" aria-labelledby="cmp-title">
+  <h2 id="cmp-title" class="card-title mb-3">Strategy vs buy &amp; hold, same dates</h2>
+  {% if rows %}
+  <div class="relative overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-xs uppercase tracking-wide text-zinc-500">
+        <tr>
+          <th class="py-2 pr-4 text-left font-medium"></th>
+          <th class="py-2 pr-4 text-right font-medium">Total return</th>
+          <th class="py-2 pr-4 text-right font-medium">CAGR</th>
+          <th class="py-2 pr-4 text-right font-medium">Sharpe</th>
+          <th class="py-2 text-right font-medium">Max drawdown</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-zinc-800 font-mono">
+        {% for row in rows %}
+        <tr class="{% if row.key == 'strategy' %}text-white{% else %}text-zinc-400{% endif %}">
+          <td class="py-2 pr-4 font-sans {% if row.key == 'strategy' %}font-semibold{% endif %}">{{ row.label }}</td>
+          <td class="py-2 pr-4 text-right">{{ row.total_return_pct|floatformat:2 }}%</td>
+          <td class="py-2 pr-4 text-right">{{ row.cagr_pct|floatformat:2 }}%</td>
+          <td class="py-2 pr-4 text-right">{{ row.sharpe|floatformat:2 }}</td>
+          <td class="py-2 text-right">{{ row.max_drawdown_pct|floatformat:2 }}%</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="mt-2 text-xs text-zinc-500">Benchmarks use dividend-adjusted closes over exactly the dates the strategy traded.</p>
+  {% else %}
+  <p class="text-sm text-zinc-500">This run has no benchmark comparison stored.</p>
+  {% endif %}
+</section>
+
+<!-- Equity curve -->
+<section class="card mb-4" aria-labelledby="curve-title">
+  <h2 id="curve-title" class="card-title mb-3">Equity curve</h2>
+  {% if curve %}
+  {{ curve|json_script:"curve-data" }}
+  <div id="curve-chart" class="h-64"></div>
+  <script>
+  (function () {
+    const pts = JSON.parse(document.getElementById('curve-data').textContent).map(([time, value]) => ({ time, value }));
+    const chart = LightweightCharts.createChart(document.getElementById('curve-chart'), {
+      autoSize: true,
+      layout: { background: { color: 'transparent' }, textColor: '#71717a', fontSize: 11 },
+      grid: { vertLines: { visible: false }, horzLines: { color: '#27272a' } },
+      rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false },
+    });
+    chart.addAreaSeries({ lineColor: '#338ced', topColor: 'rgba(51,140,237,0.22)', bottomColor: 'rgba(51,140,237,0)', lineWidth: 2, priceLineVisible: false }).setData(pts);
+    chart.timeScale().fitContent();
+  })();
+  </script>
+  {% else %}
+  <p class="text-sm text-zinc-500">No curve stored for this run. Runs made from now on record one.</p>
+  {% endif %}
+</section>
+
+<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <section class="card" aria-labelledby="setup-title">
+    <h2 id="setup-title" class="card-title mb-3">Setup</h2>
+    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+      <dt class="text-zinc-500">Symbols</dt><dd class="font-mono text-xs text-zinc-200">{{ run.symbols|join:" " }}</dd>
+      <dt class="text-zinc-500">Model</dt><dd class="font-mono text-xs text-zinc-200">{{ run.model_version|default:"—" }}</dd>
+      {% for k, v in params.items %}<dt class="text-zinc-500">{{ k }}</dt><dd class="font-mono text-xs text-zinc-200">{{ v }}</dd>{% endfor %}
+      {% if costs.cost_pct_per_fill is not None %}<dt class="text-zinc-500">Costs</dt><dd class="font-mono text-xs text-zinc-200">{{ costs.cost_pct_per_fill }}% per fill</dd>{% endif %}
+      <dt class="text-zinc-500">Fills</dt><dd class="font-mono text-xs text-zinc-200">{{ run.total_trades|floatformat:"0g" }}</dd>
+      {% if activity.avg_invested_pct is not None %}<dt class="text-zinc-500">Avg invested</dt><dd class="font-mono text-xs text-zinc-200">{{ activity.avg_invested_pct|floatformat:1 }}%</dd>{% endif %}
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="pb-title">
+    <h2 id="pb-title" class="card-title mb-3">PyBroker metrics</h2>
+    {% if pybroker %}
+    <div class="relative max-h-80 overflow-y-auto">
+      <dl class="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+        {% for k, v in pybroker %}
+        <div class="flex justify-between gap-3 border-b border-zinc-800 py-1 font-mono text-xs">
+          <dt class="truncate text-zinc-400">{{ k }}</dt><dd class="text-zinc-200">{% if v|floatformat:"4" %}{{ v|floatformat:"-4" }}{% else %}{{ v }}{% endif %}</dd>
+        </div>
+        {% endfor %}
+      </dl>
+    </div>
+    <p class="mt-2 text-xs text-zinc-500">PyBroker's own trade counts can disagree with its order log; use Fills above.</p>
+    {% else %}
+    <p class="text-sm text-zinc-500">None stored.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
