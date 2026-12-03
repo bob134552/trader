@@ -104,6 +104,9 @@ def add_indicators(
     Returns a new DataFrame (does not modify in place).
     """
     df = df.copy()
+    # One cast for every caller: ta-lib/pandas-ta need float, not int or object.
+    ohlcv = ['open', 'high', 'low', 'close', 'volume']
+    df[ohlcv] = df[ohlcv].astype(float)
 
     # Use the functional API (ta.xxx(series)) — always returns Series or
     # predictably shaped DataFrames, unlike the .ta accessor which varies.
@@ -135,12 +138,13 @@ def add_indicators(
             df[col] = float('nan')
 
     df['volume_ratio'] = df['volume'] / df['volume'].rolling(20).mean()
-    df['return_1d'] = close.pct_change(1)
-    df['return_5d'] = close.pct_change(5)
-    df['return_20d'] = close.pct_change(20)
+    df['return_1d'] = close.pct_change(1, fill_method=None)
+    df['return_5d'] = close.pct_change(5, fill_method=None)
+    df['return_20d'] = close.pct_change(20, fill_method=None)
 
     atr = ta.atr(df['high'], df['low'], close, length=14)
-    df['atr_14_pct'] = atr / close
+    # pandas-ta returns None when the window is too short or all NaN.
+    df['atr_14_pct'] = (atr if atr is not None else float('nan')) / close
     df['overnight_gap'] = df['open'] / close.shift(1) - 1
     df['hl_ratio'] = (df['high'] - df['low']) / close
     df['day_of_week'] = df.index.dayofweek.astype(float)

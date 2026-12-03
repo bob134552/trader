@@ -165,7 +165,7 @@ def generate_and_route_signals():
     try:
         spy_df = bars_as_dataframe('SPY')
         if spy_df is not None and not spy_df.empty:
-            spy_returns = spy_df['close'].pct_change(1)
+            spy_returns = spy_df['close'].pct_change(1, fill_method=None)
     except Exception:
         pass
 
@@ -382,7 +382,7 @@ def select_watchlist(
     try:
         spy_df = bars_as_dataframe('SPY')
         if spy_df is not None and not spy_df.empty:
-            spy_returns = spy_df['close'].pct_change(1)
+            spy_returns = spy_df['close'].pct_change(1, fill_method=None)
     except Exception:
         pass
 

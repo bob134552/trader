@@ -19,7 +19,7 @@ from pybroker.config import StrategyConfig as PBConfig
 
 from strategy.agent import LABEL_THRESHOLD, SIGNAL_THRESHOLD
 from strategy.benchmark import buy_and_hold_equity, equity_curve_points, perf_stats
-from strategy.indicators import FEATURE_COLS, add_indicators
+from strategy.indicators import FEATURE_COLS, MIN_BARS, add_indicators
 from strategy.risk import get_active_config
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,11 @@ def _train_fn(symbol, train_data, test_data):
         col: np.asarray(getattr(train_data, col), dtype=float)
         for col in ('open', 'high', 'low', 'close', 'volume')
     }, index=pd.DatetimeIndex(np.asarray(train_data.date)))
+    # PyBroker pads every symbol to the full date range with NaN (e.g. ARM
+    # before its 2023 IPO); drop those rows or the indicators are all NaN.
+    df = df.dropna()
+    if len(df) < MIN_BARS:
+        return None
 
     df = add_indicators(df)
     future_return = df['close'].shift(-1) / df['close'] - 1

@@ -97,10 +97,10 @@ def build_panel(bars: dict[str, pd.DataFrame], spy: pd.DataFrame) -> pd.DataFram
     Indicators are computed per symbol so no rolling window crosses tickers.
     """
     spy = spy.sort_index()
-    spy_ret = spy['close'].pct_change()
+    spy_ret = spy['close'].pct_change(fill_method=None)
     regime = pd.DataFrame({
-        'spy_return_5d': spy['close'].pct_change(5),
-        'spy_return_20d': spy['close'].pct_change(20),
+        'spy_return_5d': spy['close'].pct_change(5, fill_method=None),
+        'spy_return_20d': spy['close'].pct_change(20, fill_method=None),
         'spy_vol_20': spy_ret.rolling(20).std(),
     })
 

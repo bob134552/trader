@@ -99,6 +99,18 @@ class BacktestTrainFnTests(SimpleTestCase):
         probs = model.predict(np.zeros((1, len(FEATURE_COLS)), dtype=np.float32))
         self.assertEqual(probs.shape, (1, 3))
 
+    def test_train_fn_skips_all_nan_window(self):
+        """
+        Regression: PyBroker pads symbols with NaN before they list (ARM
+        pre-2023). An all-NaN window made pandas-ta's atr crash on isnan(None).
+        """
+        from strategy.management.commands.run_backtest import _train_fn
+
+        bars = make_bars(300)
+        nan = pd.Series(np.nan, index=range(len(bars)))
+        train = SimpleNamespace(date=pd.Series(bars.index), **{c: nan for c in bars.columns})
+        self.assertIsNone(_train_fn('ARM', train, None))
+
 
 class RiskEngineTests(TestCase):
     def setUp(self):

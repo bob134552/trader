@@ -116,7 +116,7 @@ class Command(BaseCommand):
                 if isinstance(spy_df.columns, pd.MultiIndex):
                     spy_df.columns = spy_df.columns.get_level_values(0)
                 spy_df.columns = [c.lower() for c in spy_df.columns]
-                spy_returns = spy_df['close'].pct_change(1)
+                spy_returns = spy_df['close'].pct_change(1, fill_method=None)
                 spy_returns.index = spy_returns.index.tz_localize(None)
                 self.stdout.write('  SPY benchmark loaded for spy_relative feature')
         except Exception as exc:
