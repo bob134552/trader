@@ -1,0 +1,35 @@
+{# Run buttons for the research commands. Swapped whole after each submit. #}
+<div id="run-forms" class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+  {% for form in run_forms %}
+  <form class="min-w-0 rounded-md border border-zinc-800 bg-zinc-950/40 p-3"
+        method="post" action="{% url 'dashboard:run_job' form.kind %}"
+        hx-post="{% url 'dashboard:run_job' form.kind %}" hx-target="#run-forms" hx-swap="outerHTML"
+        hx-disabled-elt="find button">
+    {% csrf_token %}
+    <div class="mb-1 flex items-center justify-between gap-2">
+      <h3 class="text-sm font-semibold">
+        {% if form.kind == 'evaluate_model' %}Evaluate model{% elif form.kind == 'run_sma_backtest' %}SMA backtest{% else %}LightGBM backtest{% endif %}
+      </h3>
+      <code class="truncate font-mono text-[11px] text-zinc-500">{{ form.kind }}</code>
+    </div>
+    <p class="mb-3 text-xs text-zinc-500">
+      {% if form.kind == 'evaluate_model' %}Walk-forward test of every model variant. Downloads prices from Yahoo, takes several minutes.
+      {% elif form.kind == 'run_sma_backtest' %}SMA crossover on daily bars already stored. No downloads.
+      {% else %}Walk-forward backtest of the live LightGBM model. Downloads prices from Yahoo.{% endif %}
+    </p>
+    <div class="grid grid-cols-2 gap-2">
+      <div class="col-span-2">{% include "dashboard/partials/field.html" with field=form.symbols %}</div>
+      {% include "dashboard/partials/field.html" with field=form.start %}
+      {% include "dashboard/partials/field.html" with field=form.end %}
+      {% if form.folds %}{% include "dashboard/partials/field.html" with field=form.folds %}{% include "dashboard/partials/field.html" with field=form.exclude %}{% endif %}
+      {% if form.fast %}{% include "dashboard/partials/field.html" with field=form.fast %}{% include "dashboard/partials/field.html" with field=form.slow %}{% endif %}
+      {% if form.windows %}{% include "dashboard/partials/field.html" with field=form.windows %}{% endif %}
+    </div>
+    {% for error in form.non_field_errors %}<p class="mt-2 text-xs text-red-400">{{ error }}</p>{% endfor %}
+    {% if status_msg and status_kind == form.kind %}<p class="mt-2 text-xs text-emerald-400" role="status">{{ status_msg }}</p>{% endif %}
+    <div class="mt-3 flex justify-end">
+      <button type="submit" class="btn btn-primary disabled:cursor-not-allowed disabled:opacity-50"{% if not can_run %} disabled title="Only staff accounts can start runs"{% endif %}>Run</button>
+    </div>
+  </form>
+  {% endfor %}
+</div>

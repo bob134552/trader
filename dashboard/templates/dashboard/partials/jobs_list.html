@@ -1,0 +1,33 @@
+{# Recent dashboard runs. Polls every 3 s while one is queued or running. #}
+<div id="jobs-list" hx-get="{% url 'dashboard:htmx_jobs' %}{% if jobs_active %}?watch={% for j in jobs %}{% if j.is_active %}{{ j.pk }},{% endif %}{% endfor %}{% endif %}" hx-swap="outerHTML"
+     hx-trigger="jobs-changed from:body{% if jobs_active %}, every 3s{% endif %}">
+  {% if jobs %}
+  <ul class="divide-y divide-zinc-800">
+    {% for job in jobs %}
+    <li class="py-2.5">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {% if job.status == 'running' %}<span class="pill pill-warn"><span class="h-2.5 w-2.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>Running</span>
+        {% elif job.status == 'queued' %}<span class="pill pill-warn"><span class="pill-dot"></span>Queued</span>
+        {% elif job.status == 'done' %}<span class="pill pill-ok"><span class="pill-dot"></span>Done</span>
+        {% else %}<span class="pill pill-bad"><span class="pill-dot"></span>Failed</span>{% endif %}
+        <span class="text-sm font-medium">{{ job.get_kind_display }}</span>
+        <span class="text-xs text-zinc-500" title="{{ job.created_at|date:'Y-m-d H:i:s' }}">{{ job.created_at|timesince }} ago{% if job.duration_seconds is not None %} · {% if job.duration_seconds >= 60 %}{% widthratio job.duration_seconds 60 1 %} min{% else %}{{ job.duration_seconds }} s{% endif %}{% endif %}</span>
+        {% if job.result_url %}<a href="{{ job.result_url }}" class="ml-auto text-xs font-medium text-indigo-300 hover:text-indigo-200">View result →</a>{% endif %}
+      </div>
+      <p class="mt-1 truncate font-mono text-[11px] text-zinc-500" title="{{ job.command_line }}">{{ job.command_line }}</p>
+      {% if job.error %}<p class="mt-1 text-xs text-red-400">{{ job.error }}</p>{% endif %}
+      {% if job.is_active %}
+        {% if job.log_tail %}<pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-400">{{ job.log_tail|slice:"-2500:" }}</pre>{% endif %}
+      {% elif job.log_tail %}
+      <details class="mt-1">
+        <summary class="cursor-pointer text-xs text-zinc-400 hover:text-white">Output</summary>
+        <pre class="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-400">{{ job.log_tail }}</pre>
+      </details>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="py-2 text-sm text-zinc-500">Nothing run from here yet.</p>
+  {% endif %}
+</div>

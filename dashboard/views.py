@@ -519,14 +519,91 @@ def _run_summary(run) -> dict:
     }
 
 
+def _run_forms(bound=None) -> list:
+    """The three run forms, unbound except the one just submitted."""
+    from .forms import RUN_FORMS
+    bound = bound or {}
+    return [bound.get(kind) or form_cls(prefix=kind) for kind, form_cls in RUN_FORMS.items()]
+
+
+def _jobs_context(request) -> dict:
+    from .jobs import mark_orphans
+    from .models import Job
+    mark_orphans()
+    jobs = list(Job.objects.all()[:6])
+    return {
+        'jobs': jobs,
+        'jobs_active': any(j.is_active for j in jobs),
+        'active_kinds': {j.kind for j in jobs if j.is_active},
+    }
+
+
 @login_required
 def backtests(request):
     from .model_health import evaluation_summary
     runs = [_run_summary(r) for r in BacktestRun.objects.all()[:30]]
+    jobs_ctx = _jobs_context(request)
     return render(request, 'dashboard/backtests.html', {
         'runs': runs,
         'evaluation': evaluation_summary(),
+        'run_forms': _run_forms(),
+        'can_run': request.user.is_staff,
+        **jobs_ctx,
     })
+
+
+@login_required
+def run_job(request, kind):
+    """
+    Start evaluate_model / run_sma_backtest / run_backtest in the background.
+    Staff only. None of these commands place orders.
+    """
+    from .forms import RUN_FORMS
+    from .jobs import JobBusy, submit
+
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    if not request.user.is_staff:
+        return HttpResponse('Only staff accounts can start runs.', status=403)
+    form_cls = RUN_FORMS.get(kind)
+    if form_cls is None:
+        return HttpResponse(status=404)
+
+    form = form_cls(request.POST, prefix=kind)
+    status_msg = ''
+    if form.is_valid():
+        try:
+            job = submit(kind, form.to_args(), request.user)
+            status_msg = f'{job.get_kind_display()} started.'
+        except JobBusy as exc:
+            form.add_error(None, f'{exc} Wait for it to finish.')
+
+    if not request.htmx:
+        if status_msg:
+            messages.success(request, status_msg)
+        else:
+            messages.error(request, ' '.join(form.non_field_errors()) or 'Check the run options.')
+        return redirect('dashboard:backtests')
+
+    response = render(request, 'dashboard/partials/run_forms.html', {
+        'run_forms': _run_forms({kind: form}),
+        'can_run': True,
+        'status_msg': status_msg,
+        'status_kind': kind,
+    })
+    return trigger_client_event(response, 'jobs-changed')
+
+
+@login_required
+def htmx_jobs(request):
+    """Recent runs. Tells the page to refresh its results once a watched run ends."""
+    from .models import Job
+    ctx = _jobs_context(request)
+    response = render(request, 'dashboard/partials/jobs_list.html', ctx)
+    watched = [int(x) for x in request.GET.get('watch', '').split(',') if x.isdigit()]
+    if watched and Job.objects.filter(pk__in=watched).exclude(status__in=Job.ACTIVE).exists():
+        trigger_client_event(response, 'jobs-finished')
+    return response
 
 
 @login_required

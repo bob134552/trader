@@ -232,6 +232,15 @@ python manage.py run_sma_backtest --symbols SPY --fast 50 --slow 200 --start 201
 
 Runs are saved to `/backtests/` with model version `sma_<fast>_<slow>` unless `--no-save` is passed.
 
+### Running these from the dashboard
+
+The Backtests page has **Run** buttons for `evaluate_model`, `run_sma_backtest` and `run_backtest`, with the common options (symbols, dates, folds/windows, SMA lengths). A run goes to the scheduler inside the server process (no Redis or Celery needed) and runs as a child `python manage.py ...` process, so the page never freezes. A *Recent runs* panel polls every 3 s while a run is active, shows the last lines of output, and links to the new backtest or evaluation when it finishes.
+
+- Staff accounts only (a `createsuperuser` account is staff).
+- One run of each kind at a time. None of these commands place orders.
+- A run whose server stopped is marked failed within a minute. Run it again.
+- `evaluate_model` and `run_backtest` download prices from Yahoo, so the machine running the server needs internet access.
+
 ---
 
 ## 10. Run the Development Server
@@ -278,7 +287,7 @@ Or via admin: **Strategy → Strategy configs → default → Auto trade**.
 | `/positions/` | Positions | Open positions table with unrealised P&L and a one-click Close button. |
 | `/orders/` | Orders | Full order history, filterable by status. Shows model confidence and blocked reason per row. |
 | `/signals/` | Signals | Raw signal log, filterable by direction (LONG/SHORT/HOLD). Shows indicator snapshots. |
-| `/backtests/` | Backtests | History of all `run_backtest` runs with return, Sharpe, drawdown, fills, and expandable metrics detail including the benchmark comparison. |
+| `/backtests/` | Backtests | Run buttons for evaluate_model and both backtests, the latest model evaluation, and history of all backtest runs with return, Sharpe, drawdown, fills, and expandable metrics detail including the benchmark comparison. |
 | `/query/` | Query Model | Ad-hoc prediction: enter any ticker to get the current direction, confidence, and full indicator snapshot. |
 | `/market/` | Market Watch | Live TradingView chart (with RSI + MACD studies) for any symbol in your watchlist. Metrics cards refresh every 15 s via Alpaca's snapshot API. |
 | `/settings/` | Settings | Risk limits, watchlist, and auto-trade toggle. Includes quick-add preset groups (Tech, Finance, Energy, Healthcare, ETFs, etc.). |

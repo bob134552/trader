@@ -1,3 +1,5 @@
+import re
+
 from django import forms
 
 from strategy.models import StrategyConfig
@@ -130,3 +132,122 @@ class StrategyConfigForm(forms.ModelForm):
         if commit:
             instance.save()
         return instance
+
+
+# ---------------------------------------------------------------------------
+# Run buttons on the Backtests page (dashboard/jobs.py)
+# ---------------------------------------------------------------------------
+
+_TICKER = re.compile(r'^[A-Z][A-Z0-9.\-]{0,9}$')
+
+
+def _input(**attrs):
+    return {'class': 'input w-full font-mono text-xs', **attrs}
+
+
+def _parse_tickers(raw: str) -> list[str]:
+    tickers = [t for t in re.split(r'[\s,]+', (raw or '').upper()) if t]
+    bad = [t for t in tickers if not _TICKER.match(t)]
+    if bad:
+        raise forms.ValidationError(f'Not a ticker: {", ".join(bad[:5])}')
+    if len(tickers) > 500:
+        raise forms.ValidationError('At most 500 symbols.')
+    return list(dict.fromkeys(tickers))
+
+
+class _RunForm(forms.Form):
+    """Builds a whitelisted command's argument list from validated fields."""
+
+    kind = ''
+
+    symbols = forms.CharField(required=False, widget=forms.TextInput(attrs=_input()))
+    start = forms.DateField(required=False, widget=forms.DateInput(attrs=_input(type='date')))
+    end = forms.DateField(required=False, widget=forms.DateInput(attrs=_input(type='date')))
+
+    def clean_symbols(self):
+        return _parse_tickers(self.cleaned_data.get('symbols'))
+
+    def clean(self):
+        data = super().clean()
+        if data.get('start') and data.get('end') and data['start'] >= data['end']:
+            raise forms.ValidationError('Start must be before end.')
+        return data
+
+    def to_args(self) -> list[str]:
+        d = self.cleaned_data
+        args = []
+        if d.get('symbols'):
+            args += ['--symbols', *d['symbols']]
+        for name in ('start', 'end'):
+            if d.get(name):
+                args += [f'--{name}', d[name].isoformat()]
+        return args
+
+
+class RunEvaluateForm(_RunForm):
+    kind = 'evaluate_model'
+
+    folds = forms.IntegerField(min_value=2, max_value=10, initial=5,
+                               widget=forms.NumberInput(attrs=_input()))
+    exclude = forms.CharField(required=False, widget=forms.TextInput(attrs=_input(placeholder='e.g. NVDA')))
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.fields['symbols'].widget.attrs['placeholder'] = 'Default 10 large caps'
+        self.fields['start'].widget.attrs['placeholder'] = '2014-01-01'
+
+    def clean_exclude(self):
+        return _parse_tickers(self.cleaned_data.get('exclude'))
+
+    def to_args(self):
+        args = super().to_args() + ['--folds', str(self.cleaned_data['folds'])]
+        if self.cleaned_data.get('exclude'):
+            args += ['--exclude', *self.cleaned_data['exclude']]
+        return args
+
+
+class RunSmaForm(_RunForm):
+    kind = 'run_sma_backtest'
+
+    fast = forms.IntegerField(min_value=2, max_value=400, initial=50,
+                              widget=forms.NumberInput(attrs=_input()))
+    slow = forms.IntegerField(min_value=3, max_value=600, initial=200,
+                              widget=forms.NumberInput(attrs=_input()))
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.fields['symbols'].required = True
+        self.fields['symbols'].widget.attrs['placeholder'] = 'SPY AAPL'
+
+    def clean_symbols(self):
+        tickers = super().clean_symbols()
+        if not tickers:
+            raise forms.ValidationError('Enter at least one ticker.')
+        return tickers
+
+    def clean(self):
+        data = super().clean()
+        if data.get('fast') and data.get('slow') and data['fast'] >= data['slow']:
+            raise forms.ValidationError('Fast SMA must be shorter than slow SMA.')
+        return data
+
+    def to_args(self):
+        d = self.cleaned_data
+        return super().to_args() + ['--fast', str(d['fast']), '--slow', str(d['slow'])]
+
+
+class RunLgbmForm(_RunForm):
+    kind = 'run_backtest'
+
+    windows = forms.IntegerField(min_value=2, max_value=10, initial=5,
+                                 widget=forms.NumberInput(attrs=_input()))
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.fields['symbols'].widget.attrs['placeholder'] = 'Default: watchlist'
+
+    def to_args(self):
+        return super().to_args() + ['--windows', str(self.cleaned_data['windows'])]
+
+
+RUN_FORMS = {f.kind: f for f in (RunEvaluateForm, RunSmaForm, RunLgbmForm)}
