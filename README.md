@@ -199,6 +199,17 @@ python manage.py run_backtest --symbols AAPL TSLA --start 2021-01-01 --windows 5
 
 Review the results before enabling auto-trade.
 
+### SMA crossover baseline
+
+A simple rule-based baseline to compare the model against. Buys when the fast SMA crosses above the slow SMA, sells on the reverse cross. Uses only the daily bars already stored in `market.Bar` (no network), so sync bars first.
+
+```bash
+python manage.py run_sma_backtest --symbols SPY AAPL --fast 20 --slow 50
+python manage.py run_sma_backtest --symbols SPY --fast 50 --slow 200 --start 2018-01-01 --cost-pct 0.05 --no-save
+```
+
+Runs are saved to `/backtests/` with model version `sma_<fast>_<slow>` unless `--no-save` is passed.
+
 ---
 
 ## 10. Run the Development Server
