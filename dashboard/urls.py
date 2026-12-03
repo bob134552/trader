@@ -21,6 +21,7 @@ urlpatterns = [
     # HTMX partials
     path('htmx/portfolio-stats/', views.htmx_portfolio_stats, name='htmx_portfolio_stats'),
     path('htmx/equity-chart/', views.htmx_equity_chart, name='htmx_equity_chart'),
+    path('htmx/status-bar/', views.htmx_status_bar, name='htmx_status_bar'),
     path('htmx/positions-table/', views.htmx_positions_table, name='htmx_positions_table'),
     path('positions/<str:symbol>/close/', views.close_position, name='close_position'),
     path('positions/close-profitable/', views.close_all_profitable, name='close_all_profitable'),

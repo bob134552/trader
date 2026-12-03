@@ -591,6 +591,12 @@ def htmx_equity_chart(request):
 
 
 @login_required
+def htmx_status_bar(request):
+    # strategy_config and last_sync_at come from the trader_status context processor.
+    return render(request, 'dashboard/partials/status_bar.html')
+
+
+@login_required
 def htmx_positions_table(request):
     return render(request, 'dashboard/partials/positions_table.html', _positions_context())
 

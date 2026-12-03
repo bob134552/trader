@@ -104,10 +104,14 @@
     const start = iso(from) < eq[0].time ? eq[0].time : iso(from);
     chart.timeScale().setVisibleRange({ from: start, to: eq[eq.length - 1].time });
   }
-  document.querySelectorAll('#eq-range [data-range]').forEach(b => b.addEventListener('click', () => {
-    document.querySelectorAll('#eq-range [data-range]').forEach(x => x.setAttribute('aria-pressed', x === b));
-    setRange(b.dataset.range);
-  }));
-  setRange('All');
+  // The chart is re-rendered every few minutes, so remember the chosen range on window.
+  const chips = document.querySelectorAll('#eq-range [data-range]');
+  function pick(r) {
+    window.__eqRange = r;
+    chips.forEach(x => x.setAttribute('aria-pressed', x.dataset.range === r));
+    setRange(r);
+  }
+  chips.forEach(b => b.addEventListener('click', () => pick(b.dataset.range)));
+  pick(window.__eqRange || 'All');
 })();
 </script>

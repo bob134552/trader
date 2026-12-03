@@ -1,0 +1,30 @@
+{# Top-bar status: paper pill, strategy state, last sync, halt/resume. Re-polled every 60 s. #}
+<div id="status-bar" class="contents" hx-get="{% url 'dashboard:htmx_status_bar' %}" hx-trigger="every 60s" hx-swap="outerHTML">
+  <span class="pill pill-paper" title="All orders go to the Alpaca paper account. Live trading is disabled in code.">PAPER</span>
+  {% if strategy_config %}
+    {% if not strategy_config.enabled %}
+      <span class="pill pill-bad"><span class="pill-dot"></span>Halted · no new signals</span>
+    {% elif strategy_config.trading_halted %}
+      <span class="pill pill-bad" title="Resets at the next market open."><span class="pill-dot"></span>Daily loss cap hit · paused</span>
+    {% elif strategy_config.auto_trade %}
+      <span class="pill pill-ok"><span class="pill-dot"></span>Running · auto-trade on</span>
+    {% else %}
+      <span class="pill pill-warn"><span class="pill-dot"></span>Running · signals only</span>
+    {% endif %}
+  {% endif %}
+  <span class="pill" title="Time of the last portfolio snapshot.">
+    {% if last_sync_at %}Synced {{ last_sync_at|timesince }} ago{% else %}Not synced yet{% endif %}
+  </span>
+  <span class="flex-1"></span>
+  {% if strategy_config %}
+  <form method="post" action="{% url 'dashboard:toggle_trading' %}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{% if request.htmx %}{{ request.htmx.current_url_abs_path }}{% else %}{{ request.get_full_path }}{% endif %}">
+    {% if strategy_config.enabled %}
+    <button type="submit" class="btn btn-danger" title="Stop generating signals and placing orders.">Halt trading</button>
+    {% else %}
+    <button type="submit" class="btn btn-primary">Resume trading</button>
+    {% endif %}
+  </form>
+  {% endif %}
+</div>

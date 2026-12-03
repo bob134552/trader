@@ -106,6 +106,13 @@ class TopBarTests(LoggedInTestCase):
         self.assertNotContains(resp, 'unpkg.com')
         self.assertNotContains(resp, 'hx-trigger="load')
 
+    def test_status_bar_partial_keeps_page_as_next(self):
+        resp = self.client.get(reverse('dashboard:htmx_status_bar'),
+                               HTTP_HX_REQUEST='true', HTTP_HX_CURRENT_URL='http://testserver/orders/?q=x')
+        self.assertContains(resp, 'id="status-bar"')
+        self.assertContains(resp, 'Halt trading')
+        self.assertContains(resp, 'name="next" value="/orders/?q=x"')
+
 
 class ToggleTradingTests(LoggedInTestCase):
     def test_halt_then_resume(self):
@@ -241,6 +248,12 @@ class OverviewTests(LoggedInTestCase):
         resp = self.client.get(reverse('dashboard:htmx_portfolio_stats'))
         self.assertContains(resp, 'id="portfolio-stats"')
         self.assertContains(resp, '10,000.00')
+
+    def test_panels_have_ids_for_auto_refresh(self):
+        resp = self.client.get(reverse('dashboard:home'))
+        for panel_id in ('ov-regime', 'ov-attn', 'ov-trades', 'ov-pnl', 'ov-news', 'ov-model'):
+            self.assertContains(resp, f'id="{panel_id}"')
+        self.assertContains(resp, 'hx-select-oob="#ov-regime,#ov-attn,#ov-trades,#ov-pnl,#ov-news,#ov-model"')
 
 
 class PortfolioPagesTests(LoggedInTestCase):

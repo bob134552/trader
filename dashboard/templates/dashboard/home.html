@@ -10,12 +10,12 @@
 {% block content %}
 <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
   <h1 class="text-xl font-semibold">Overview</h1>
-  {% if current_regime %}
+  <span id="ov-regime">{% if current_regime %}
   <span class="pill {% if current_regime == 'low' or current_regime == 'normal' %}pill-ok{% elif current_regime == 'high' %}pill-warn{% else %}pill-bad{% endif %}"
         title="Market volatility regime from today's VIX close.">
     <span class="pill-dot"></span>VIX {{ vix_close|floatformat:1 }} · {{ current_regime }} volatility
   </span>
-  {% endif %}
+  {% endif %}</span>
 </div>
 
 <!-- KPI strip, refreshed every 180 s -->
@@ -35,7 +35,7 @@
 
   <div class="flex min-w-0 flex-col gap-4">
     <!-- Needs attention -->
-    <section class="card" aria-labelledby="attn-title">
+    <section class="card" id="ov-attn" aria-labelledby="attn-title">
       <h2 id="attn-title" class="card-title mb-2">Needs attention</h2>
       <ul class="divide-y divide-zinc-800">
         {% for item in attention %}
@@ -52,7 +52,7 @@
     </section>
 
     <!-- Closed trades -->
-    <section class="card" aria-labelledby="trades-title">
+    <section class="card" id="ov-trades" aria-labelledby="trades-title">
       <h2 id="trades-title" class="card-title mb-3">Closed trades</h2>
       {% if performance_stats.total_outcomes %}
       <dl class="grid grid-cols-2 gap-x-4 gap-y-3">
@@ -90,7 +90,7 @@
 
 <div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
   <!-- Realised P&L by symbol -->
-  <section class="card" aria-labelledby="pnl-title">
+  <section class="card" id="ov-pnl" aria-labelledby="pnl-title">
     <div class="mb-3 flex items-center justify-between gap-2">
       <h2 id="pnl-title" class="card-title">Realised P&amp;L by symbol</h2>
       <span class="text-xs text-zinc-500">closed trades</span>
@@ -117,7 +117,7 @@
   </section>
 
   <!-- News -->
-  <section class="card" aria-labelledby="news-title">
+  <section class="card" id="ov-news" aria-labelledby="news-title">
     <div class="mb-2 flex items-center justify-between gap-2">
       <h2 id="news-title" class="card-title">{% if holding_symbols %}News on your holdings{% else %}Latest news{% endif %}</h2>
       <a href="{% url 'dashboard:news' %}" class="text-xs text-indigo-400 hover:text-indigo-300">All news</a>
@@ -151,7 +151,7 @@
 </div>
 
 <!-- Active model -->
-<section class="card mt-4" aria-labelledby="model-title">
+<section class="card mt-4" id="ov-model" aria-labelledby="model-title">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
       <h2 id="model-title" class="card-title">Active model</h2>
@@ -170,4 +170,9 @@
     {% endif %}
   </div>
 </section>
+
+<!-- Refresh the panels above every 180 s by re-fetching this page and swapping each by id.
+     The KPI strip and the equity chart poll their own endpoints. -->
+<div hidden hx-get="{% url 'dashboard:home' %}" hx-trigger="every 180s" hx-swap="none"
+     hx-select-oob="#ov-regime,#ov-attn,#ov-trades,#ov-pnl,#ov-news,#ov-model"></div>
 {% endblock %}

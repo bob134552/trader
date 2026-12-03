@@ -45,33 +45,7 @@
     <header class="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-900/95 backdrop-blur">
       <div class="flex flex-wrap items-center gap-2 px-4 py-2.5 md:px-6">
         <a href="{% url 'dashboard:home' %}" class="mr-1 font-semibold text-white md:hidden">Trader</a>
-        <span class="pill pill-paper" title="All orders go to the Alpaca paper account. Live trading is disabled in code.">PAPER</span>
-        {% if strategy_config %}
-          {% if not strategy_config.enabled %}
-            <span class="pill pill-bad"><span class="pill-dot"></span>Halted · no new signals</span>
-          {% elif strategy_config.trading_halted %}
-            <span class="pill pill-bad" title="Resets at the next market open."><span class="pill-dot"></span>Daily loss cap hit · paused</span>
-          {% elif strategy_config.auto_trade %}
-            <span class="pill pill-ok"><span class="pill-dot"></span>Running · auto-trade on</span>
-          {% else %}
-            <span class="pill pill-warn"><span class="pill-dot"></span>Running · signals only</span>
-          {% endif %}
-        {% endif %}
-        <span class="pill" title="Time of the last portfolio snapshot.">
-          {% if last_sync_at %}Synced {{ last_sync_at|timesince }} ago{% else %}Not synced yet{% endif %}
-        </span>
-        <span class="flex-1"></span>
-        {% if strategy_config %}
-        <form method="post" action="{% url 'dashboard:toggle_trading' %}">
-          {% csrf_token %}
-          <input type="hidden" name="next" value="{{ request.get_full_path }}">
-          {% if strategy_config.enabled %}
-          <button type="submit" class="btn btn-danger" title="Stop generating signals and placing orders.">Halt trading</button>
-          {% else %}
-          <button type="submit" class="btn btn-primary">Resume trading</button>
-          {% endif %}
-        </form>
-        {% endif %}
+        {% include "dashboard/partials/status_bar.html" %}
       </div>
       <!-- Compact nav below md -->
       <nav class="flex gap-1 overflow-x-auto border-t border-zinc-800 px-3 py-1.5 md:hidden" aria-label="Main">
