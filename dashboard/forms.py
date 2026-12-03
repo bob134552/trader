@@ -7,9 +7,10 @@ class StrategyConfigForm(forms.ModelForm):
     watchlist_text = forms.CharField(
         label='Watchlist (comma-separated tickers)',
         required=False,
-        widget=forms.TextInput(attrs={
+        widget=forms.Textarea(attrs={
             'placeholder': 'Leave empty to scan all active symbols',
-            'class': 'w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500',
+            'class': 'input w-full font-mono text-xs',
+            'rows': 3,
         }),
         help_text='E.g. AAPL, TSLA, MSFT — or leave empty to trade the full universe.',
     )
@@ -17,9 +18,7 @@ class StrategyConfigForm(forms.ModelForm):
         label='Politicians to track',
         required=False,
         widget=forms.Textarea(attrs={
-            'class': 'w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 '
-                     'text-sm text-white placeholder-zinc-500 focus:outline-none '
-                     'focus:ring-2 focus:ring-indigo-500',
+            'class': 'input w-full',
             'rows': 2,
             'placeholder': 'One name per line, e.g.\nNancy Pelosi',
         }),
@@ -44,6 +43,7 @@ class StrategyConfigForm(forms.ModelForm):
             # Phase 5
             'max_total_long_pct',
             'max_total_short_pct',
+            'max_open_positions',
             # Phase 7
             'congress_mode',
             'congress_lookback_days',
@@ -52,39 +52,47 @@ class StrategyConfigForm(forms.ModelForm):
             'gov_awards_lookback_days',
             'gov_awards_confidence_boost',
         ]
-        _checkbox = {'class': 'h-4 w-4 rounded border-zinc-600 bg-zinc-800 text-indigo-500 focus:ring-indigo-500'}
+        _switch = {'class': 'switch', 'role': 'switch'}
+
+        def _num(step, **extra):
+            # step is only a hint for the arrow keys: 'any' so stored values such
+            # as 2.25 never fail the browser's step check and block saving.
+            return forms.NumberInput(attrs={'class': 'input w-full font-mono', 'step': 'any', **extra})
+
         widgets = {
-            'max_position_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.5'}),
-            'daily_loss_cap_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.5'}),
-            'stop_loss_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.5'}),
-            'min_confidence': forms.NumberInput(attrs={'class': 'input-field', 'step': '1'}),
-            'auto_trade': forms.CheckboxInput(attrs=_checkbox),
-            'enabled': forms.CheckboxInput(attrs=_checkbox),
-            'use_limit_orders': forms.CheckboxInput(attrs=_checkbox),
-            'limit_slippage_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.01'}),
-            'take_profit_1_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.25'}),
-            'take_profit_2_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.25'}),
-            'max_total_long_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '5'}),
-            'max_total_short_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '5'}),
-            'congress_mode': forms.CheckboxInput(attrs=_checkbox),
-            'congress_lookback_days': forms.NumberInput(attrs={'class': 'input-field', 'step': '1', 'min': '1'}),
-            'gov_awards_mode': forms.CheckboxInput(attrs=_checkbox),
-            'gov_awards_lookback_days': forms.NumberInput(attrs={'class': 'input-field', 'step': '1', 'min': '1'}),
-            'gov_awards_confidence_boost': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.5', 'min': '0'}),
+            'max_position_pct': _num('0.5', min='0'),
+            'daily_loss_cap_pct': _num('0.5', min='0'),
+            'stop_loss_pct': _num('0.5', min='0'),
+            'min_confidence': _num('1', min='0', max='100'),
+            'auto_trade': forms.CheckboxInput(attrs=_switch),
+            'enabled': forms.CheckboxInput(attrs=_switch),
+            'use_limit_orders': forms.CheckboxInput(attrs=_switch),
+            'limit_slippage_pct': _num('0.01', min='0'),
+            'take_profit_1_pct': _num('0.25', min='0'),
+            'take_profit_2_pct': _num('0.25', min='0'),
+            'max_total_long_pct': _num('5', min='0'),
+            'max_total_short_pct': _num('5', min='0'),
+            'max_open_positions': _num('1', min='1'),
+            'congress_mode': forms.CheckboxInput(attrs=_switch),
+            'congress_lookback_days': _num('1', min='1'),
+            'gov_awards_mode': forms.CheckboxInput(attrs=_switch),
+            'gov_awards_lookback_days': _num('1', min='1'),
+            'gov_awards_confidence_boost': _num('0.5', min='0'),
         }
         labels = {
             'max_position_pct': 'Max position size (%)',
             'daily_loss_cap_pct': 'Daily loss cap (%)',
             'stop_loss_pct': 'Stop loss (%)',
             'min_confidence': 'Min signal confidence (%)',
-            'auto_trade': 'Auto-trade enabled',
-            'enabled': 'Strategy enabled',
+            'auto_trade': 'Auto-trade',
+            'enabled': 'Strategy running',
             'use_limit_orders': 'Use limit orders',
             'limit_slippage_pct': 'Limit order slippage (%)',
             'take_profit_1_pct': 'Take-profit 1 (%)',
             'take_profit_2_pct': 'Take-profit 2 (%)',
             'max_total_long_pct': 'Max total long exposure (%)',
             'max_total_short_pct': 'Max total short exposure (%)',
+            'max_open_positions': 'Max open positions',
             'congress_mode': 'Congress mode (Pelosi mode)',
             'congress_lookback_days': 'Congress lookback (days)',
             'gov_awards_mode': 'Government awards boost',
@@ -100,17 +108,6 @@ class StrategyConfigForm(forms.ModelForm):
         # Render congress_politicians list as newline-separated text.
         if self.instance and self.instance.congress_politicians:
             self.fields['congress_politicians_text'].initial = '\n'.join(self.instance.congress_politicians)
-        # Apply consistent styling to number inputs.
-        _num_class = (
-            'w-full rounded border border-zinc-600 bg-zinc-800 px-3 py-2 '
-            'text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500'
-        )
-        for field_name in (
-            'max_position_pct', 'daily_loss_cap_pct', 'stop_loss_pct', 'min_confidence',
-            'limit_slippage_pct', 'take_profit_1_pct', 'take_profit_2_pct',
-            'max_total_long_pct', 'max_total_short_pct', 'congress_lookback_days',
-        ):
-            self.fields[field_name].widget.attrs['class'] = _num_class
 
     def clean_watchlist_text(self):
         raw = self.cleaned_data.get('watchlist_text', '')
