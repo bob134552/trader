@@ -129,3 +129,133 @@ class SettingsCopyTests(LoggedInTestCase):
         resp = self.client.get(reverse('dashboard:settings'))
         self.assertNotContains(resp, 'real orders')
         self.assertNotContains(resp, 'name="shadow_mode"')
+
+
+class EquitySeriesTests(TestCase):
+    def test_uses_full_history_one_point_per_day(self):
+        import datetime
+
+        from django.utils import timezone
+
+        from .views import _equity_series
+
+        # 600 snapshots over 6 days: every day must appear, latest value per day.
+        start = timezone.now() - datetime.timedelta(days=6)
+        for i in range(600):
+            snap = PortfolioSnapshot.objects.create(cash=1, equity=1000 + i, buying_power=1)
+            PortfolioSnapshot.objects.filter(pk=snap.pk).update(
+                created_at=start + datetime.timedelta(minutes=14 * i))
+        series = _equity_series()
+        self.assertEqual(series[-1]['value'], 1599.0)
+        self.assertEqual(len(series), len({p['time'] for p in series}))
+        self.assertGreaterEqual(len(series), 6)
+
+    def test_spy_series_from_bars(self):
+        import datetime
+
+        from django.utils import timezone
+
+        from market.models import Bar, Symbol
+
+        from .views import _equity_chart_data
+
+        PortfolioSnapshot.objects.create(cash=1, equity=100, buying_power=1)
+        spy = Symbol.objects.create(ticker='SPY')
+        Bar.objects.create(symbol=spy, timestamp=timezone.now(), open=1, high=1, low=1, close=600.5,
+                           volume=1, timeframe=Bar.TIMEFRAME_1D)
+        Bar.objects.create(symbol=spy, timestamp=timezone.now() - datetime.timedelta(days=30), open=1,
+                           high=1, low=1, close=500, volume=1, timeframe=Bar.TIMEFRAME_1D)
+        data = _equity_chart_data()
+        self.assertEqual([p['value'] for p in data['spy']], [600.5])  # only from first equity day
+
+
+class ModelHealthTests(TestCase):
+    def _report(self, tmp, v1):
+        import json
+        from pathlib import Path
+        (Path(tmp) / 'eval_20261203_101500.json').write_text(json.dumps({'variants': {'v1': v1}}))
+
+    def _health(self, tmp):
+        from pathlib import Path
+        from unittest import mock
+
+        from . import model_health
+        with mock.patch.object(model_health, '_reports_dir', return_value=Path(tmp)):
+            return model_health.live_model_health()
+
+    def test_missing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._health(tmp)['status'], 'missing')
+
+    def test_fail_and_pass(self):
+        import tempfile
+        folds = [{}] * 5
+        with tempfile.TemporaryDirectory() as tmp:
+            self._report(tmp, {'summary': {'auc_up_edge': 0.501}, 'folds': folds,
+                               'beat_ew_folds': 0, 'alpha': {'alpha_t': -1.55}})
+            h = self._health(tmp)
+            self.assertEqual(h['status'], 'fail')
+            self.assertEqual(h['report_date'], '2026-12-03')
+        with tempfile.TemporaryDirectory() as tmp:
+            self._report(tmp, {'summary': {'auc_up_edge': 0.56}, 'folds': folds,
+                               'beat_ew_folds': 4, 'alpha': {'alpha_t': 2.4}})
+            self.assertEqual(self._health(tmp)['status'], 'pass')
+
+
+class OverviewTests(LoggedInTestCase):
+    def test_empty_overview_renders(self):
+        resp = self.client.get(reverse('dashboard:home'))
+        self.assertContains(resp, 'No portfolio data yet')
+        self.assertContains(resp, 'Needs attention')
+
+    def test_attention_flags_halt_and_near_stop(self):
+        config = get_active_config()
+        config.enabled = False
+        config.stop_loss_pct = Decimal('2')
+        config.save()
+        PortfolioSnapshot.objects.create(cash=1000, equity=10000, buying_power=1000)
+        Position.objects.create(symbol='XOM', qty=Decimal('10'), avg_entry_price=Decimal('100'),
+                                current_price=Decimal('98'), unrealized_pnl=Decimal('-20'))
+        resp = self.client.get(reverse('dashboard:home'))
+        self.assertContains(resp, 'Trading is halted')
+        self.assertContains(resp, '1 position near stop loss')
+        self.assertContains(resp, 'XOM -2.0%')
+        self.assertContains(resp, 'No SPY bars stored')
+
+    def test_kpi_refresh_partial(self):
+        PortfolioSnapshot.objects.create(cash=1000, equity=10000, buying_power=2000, daily_pnl=Decimal('-50'))
+        resp = self.client.get(reverse('dashboard:htmx_portfolio_stats'))
+        self.assertContains(resp, 'id="portfolio-stats"')
+        self.assertContains(resp, '10,000.00')
+
+
+class PortfolioPagesTests(LoggedInTestCase):
+    def test_orders_search_and_paging(self):
+        for i in range(60):
+            Order.objects.create(symbol='AAPL' if i % 2 else 'MSFT', side=Order.BUY, qty=1, status=Order.FILLED)
+        resp = self.client.get(reverse('dashboard:orders'))
+        self.assertContains(resp, '1–50 of 60')
+        resp = self.client.get(reverse('dashboard:orders') + '?q=msf')
+        self.assertEqual(len(resp.context['orders']), 30)
+        self.assertNotContains(resp, '>AAPL<')
+
+    def test_signals_filter_keeps_search(self):
+        Signal.objects.create(symbol='NVDA', direction=Signal.LONG, confidence=61)
+        Signal.objects.create(symbol='NVDA', direction=Signal.SHORT, confidence=58)
+        resp = self.client.get(reverse('dashboard:signals') + '?q=NVDA&direction=LONG')
+        self.assertEqual(len(resp.context['signals']), 1)
+        self.assertContains(resp, '?direction=SHORT&amp;q=NVDA')
+
+    def test_positions_weight(self):
+        PortfolioSnapshot.objects.create(cash=1, equity=Decimal('10000'), buying_power=1)
+        Position.objects.create(symbol='AAPL', qty=Decimal('5'), avg_entry_price=Decimal('100'),
+                                current_price=Decimal('120'), unrealized_pnl=Decimal('100'))
+        pos = _positions_context()['positions'][0]
+        self.assertAlmostEqual(float(pos.weight_pct), 6.0)
+        resp = self.client.get(reverse('dashboard:positions'))
+        self.assertContains(resp, 'aria-current="page">Portfolio')
+
+    def test_news_page(self):
+        resp = self.client.get(reverse('dashboard:news'))
+        self.assertContains(resp, 'No news yet')

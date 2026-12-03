@@ -3,24 +3,23 @@
 {% block title %}Orders{% endblock %}
 
 {% block content %}
-<div class="flex items-center justify-between mb-6">
-  <h1 class="text-xl font-semibold">Order History</h1>
-  <div class="flex gap-2">
+{% include "dashboard/partials/portfolio_tabs.html" with active="orders" %}
+
+<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap gap-1.5">
+    <a href="?{% if q %}q={{ q|urlencode }}{% endif %}"
+       class="rounded-md border px-2.5 py-1 text-xs transition-colors {% if not status_filter %}border-indigo-500 bg-indigo-500/15 text-white{% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">All</a>
     {% for value, label in status_choices %}
-    <a href="?status={{ value }}"
-       class="text-xs rounded px-3 py-1 border transition-colors
-         {% if status_filter == value %}bg-indigo-600 border-indigo-500 text-white
-         {% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">
-      {{ label }}
-    </a>
+    <a href="?status={{ value }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}"
+       class="rounded-md border px-2.5 py-1 text-xs transition-colors {% if status_filter == value %}border-indigo-500 bg-indigo-500/15 text-white{% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">{{ label }}</a>
     {% endfor %}
-    <a href="?"
-       class="text-xs rounded px-3 py-1 border transition-colors
-         {% if not status_filter %}bg-indigo-600 border-indigo-500 text-white
-         {% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">
-      All
-    </a>
   </div>
+  <form method="get" class="flex items-center gap-2" role="search">
+    {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+    <label for="sym-q" class="sr-only">Symbol</label>
+    <input id="sym-q" type="search" name="q" value="{{ q }}" placeholder="Symbol" class="input w-32 font-mono uppercase">
+    <button type="submit" class="btn">Search</button>
+  </form>
 </div>
 
 {% if orders %}
@@ -73,9 +72,10 @@
     </tbody>
   </table>
 </div>
+{% include "dashboard/partials/pager.html" %}
 {% else %}
 <div class="rounded-lg border border-zinc-800 bg-zinc-900 px-6 py-12 text-center text-zinc-500 text-sm">
-  No orders yet.
+  {% if q or status_filter %}No orders match.{% else %}No orders yet.{% endif %}
 </div>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,48 @@
+{% extends "dashboard/base.html" %}
+
+{% block title %}News{% endblock %}
+
+{% block content %}
+<div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-xl font-semibold">News</h1>
+  <form method="get" class="flex items-center gap-2" role="search">
+    <label for="news-ticker" class="sr-only">Ticker</label>
+    <input id="news-ticker" type="text" name="ticker" value="{{ ticker_filter }}" placeholder="Filter by ticker" class="input w-36 font-mono uppercase">
+    <button type="submit" class="btn">Filter</button>
+    {% if ticker_filter %}<a href="{% url 'dashboard:news' %}" class="text-xs text-zinc-400 hover:text-white">Clear</a>{% endif %}
+  </form>
+</div>
+
+{% if articles %}
+<ul class="card divide-y divide-zinc-800 py-1">
+  {% for article in articles %}
+  {% with score=article.sentiment_score %}
+  <li class="grid grid-cols-[3.25rem_1fr] gap-3 py-3">
+    <span class="self-start rounded py-0.5 text-center font-mono text-[11px]
+      {% if score >= 0.3 %}bg-emerald-400/10 text-emerald-400{% elif score <= -0.3 %}bg-red-400/10 text-red-400{% else %}bg-zinc-800 text-zinc-400{% endif %}"
+      title="News sentiment, -1 to +1">{% if score >= 0 %}+{% endif %}{{ score|floatformat:2 }}</span>
+    <div class="min-w-0">
+      {% if article.url %}
+      <a href="{{ article.url }}" target="_blank" rel="noopener noreferrer" class="text-sm leading-snug text-zinc-100 hover:text-indigo-300">{{ article.headline }}</a>
+      {% else %}
+      <span class="text-sm leading-snug text-zinc-100">{{ article.headline }}</span>
+      {% endif %}
+      {% if article.summary %}<p class="mt-1 text-xs leading-relaxed text-zinc-400">{{ article.summary|truncatechars:200 }}</p>{% endif %}
+      <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+        {% for ticker in article.tickers %}
+        <a href="?ticker={{ ticker }}" class="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-xs text-zinc-300 hover:bg-zinc-700">{{ ticker }}</a>
+        {% endfor %}
+        <span class="ml-auto text-xs text-zinc-500">{{ article.published_at|date:"M j H:i" }} UTC</span>
+      </div>
+    </div>
+  </li>
+  {% endwith %}
+  {% endfor %}
+</ul>
+{% else %}
+<div class="card py-12 text-center text-sm text-zinc-500">
+  {% if ticker_filter %}No articles for <span class="font-mono text-zinc-300">{{ ticker_filter }}</span>.
+  {% else %}No news yet. Run <code class="text-zinc-400">sync_news_sentiment</code> to fetch it.{% endif %}
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,45 @@
+{# Headline numbers. Refreshed every 180 s by home.html. #}
+<div id="portfolio-stats">
+{% if snapshot %}
+  <div class="grid grid-cols-2 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900 lg:grid-cols-[1.5fr_1fr_1fr_1fr]">
+    <div class="col-span-2 flex min-w-0 flex-col gap-1 p-4 lg:col-span-1">
+      <span class="eyebrow">Equity</span>
+      <span class="font-mono text-3xl font-medium text-white">${{ snapshot.equity|floatformat:"2g" }}</span>
+      <div class="flex flex-wrap items-center gap-3">
+        {% if change_pct is not None %}
+        <span class="font-mono text-xs {% if change_pct >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+          {% if change_pct >= 0 %}▲ +{% else %}▼ {% endif %}{{ change_pct|floatformat:2 }}%
+          <span class="text-zinc-500">over {{ change_days }} days</span>
+        </span>
+        {% endif %}
+        {% if sparkline %}
+        <svg width="160" height="28" viewBox="0 0 160 28" aria-hidden="true" class="shrink-0">
+          <polyline points="{{ sparkline }}" fill="none" stroke="#338ced" stroke-width="1.5" stroke-linejoin="round"/>
+        </svg>
+        {% endif %}
+      </div>
+    </div>
+    <div class="flex min-w-0 flex-col gap-1 border-t border-zinc-800 p-4 lg:border-l lg:border-t-0">
+      <span class="eyebrow">Today</span>
+      <span class="font-mono text-xl font-medium {% if snapshot.daily_pnl >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+        {% if snapshot.daily_pnl >= 0 %}▲ +{% else %}▼ −{% endif %}${% if snapshot.daily_pnl >= 0 %}{{ snapshot.daily_pnl|floatformat:"2g" }}{% else %}{{ snapshot.daily_pnl|cut:"-"|floatformat:"2g" }}{% endif %}
+      </span>
+      {% if daily_pnl_pct is not None %}<span class="font-mono text-xs text-zinc-500">{{ daily_pnl_pct|floatformat:2 }}%</span>{% endif %}
+    </div>
+    <div class="flex min-w-0 flex-col gap-1 border-l border-t border-zinc-800 p-4 lg:border-t-0">
+      <span class="eyebrow">Invested</span>
+      <span class="font-mono text-xl font-medium text-white">{% if invested_pct is not None %}{{ invested_pct|floatformat:1 }}%{% else %}—{% endif %}</span>
+      <span class="text-xs text-zinc-500">{{ position_count }} position{{ position_count|pluralize }}</span>
+    </div>
+    <div class="col-span-2 flex min-w-0 flex-col gap-1 border-t border-zinc-800 p-4 lg:col-span-1 lg:border-l lg:border-t-0">
+      <span class="eyebrow">Cash</span>
+      <span class="font-mono text-xl font-medium text-white">${{ snapshot.cash|floatformat:"2g" }}</span>
+      <span class="font-mono text-xs text-zinc-500">Buying power ${{ snapshot.buying_power|floatformat:"2g" }}</span>
+    </div>
+  </div>
+{% else %}
+  <div class="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-6 text-sm text-zinc-500">
+    No portfolio data yet. Start the scheduler or sync positions, and equity, cash and today's P&amp;L will show here.
+  </div>
+{% endif %}
+</div>

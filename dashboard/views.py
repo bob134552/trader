@@ -1,5 +1,6 @@
 import collections
 import json
+from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -128,50 +129,226 @@ def _pnl_by_symbol() -> str:
     return json.dumps(data)
 
 
+def _equity_series() -> list[dict]:
+    """Daily equity (last snapshot of each day), oldest first, for charts."""
+    by_day = {}
+    rows = PortfolioSnapshot.objects.order_by('created_at').values_list('created_at', 'equity')
+    for created_at, equity in rows.iterator():
+        by_day[created_at.date().isoformat()] = float(equity)
+    return [{'time': t, 'value': v} for t, v in sorted(by_day.items())]
+
+
+def _benchmark_series(ticker: str, start: str | None) -> list[dict]:
+    """Daily closes for a benchmark ticker from stored bars, from `start` on."""
+    from market.models import Bar
+
+    if not start:
+        return []
+    qs = (
+        Bar.objects
+        .filter(symbol__ticker=ticker, timeframe=Bar.TIMEFRAME_1D, timestamp__date__gte=start)
+        .order_by('timestamp')
+        .values_list('timestamp', 'close')
+    )
+    by_day = {ts.date().isoformat(): float(close) for ts, close in qs}
+    return [{'time': t, 'value': v} for t, v in sorted(by_day.items())]
+
+
+def _equity_chart_data() -> dict:
+    """Equity and SPY daily series for the overview chart."""
+    equity = _equity_series()
+    spy = _benchmark_series('SPY', equity[0]['time'] if equity else None)
+    return {'equity': equity, 'spy': spy}
+
+
+def _sparkline_points(values: list[float], width: int = 160, height: int = 28) -> str:
+    """SVG polyline points for a small trend line."""
+    if len(values) < 2:
+        return ''
+    lo, hi = min(values), max(values)
+    span = (hi - lo) or 1.0
+    step = (width - 4) / (len(values) - 1)
+    return ' '.join(
+        f'{2 + i * step:.1f},{2 + (height - 4) * (1 - (v - lo) / span):.1f}'
+        for i, v in enumerate(values)
+    )
+
+
+def _kpis() -> dict:
+    """Headline numbers for the KPI strip at the top of the overview."""
+    snapshot = PortfolioSnapshot.objects.first()
+    if snapshot is None:
+        return {'snapshot': None}
+    equity = float(snapshot.equity)
+    series = [p['value'] for p in _equity_series()]
+    recent = series[-30:]
+    change_pct = None
+    if len(recent) >= 2 and recent[0]:
+        change_pct = (recent[-1] / recent[0] - 1) * 100
+    invested = sum(abs(float(p.qty) * float(p.current_price)) for p in Position.objects.all())
+    prev_equity = equity - float(snapshot.daily_pnl)
+    return {
+        'snapshot': snapshot,
+        'change_pct': change_pct,
+        'change_days': len(recent),
+        'sparkline': _sparkline_points(recent),
+        'daily_pnl_pct': (float(snapshot.daily_pnl) / prev_equity * 100) if prev_equity else None,
+        'invested_pct': (invested / equity * 100) if equity else None,
+        'position_count': Position.objects.count(),
+    }
+
+
+def _attention_items(positions: list, model_health: dict) -> list[dict]:
+    """
+    Things that need a look, worst first. Each item:
+    {'level': 'bad'|'warn'|'ok', 'title', 'detail', 'url'}.
+    """
+    import collections as _c
+    import datetime
+
+    from django.urls import reverse
+    from django.utils import timezone
+
+    config = get_active_config()
+    items = []
+
+    if not config.enabled:
+        items.append({'level': 'bad', 'title': 'Trading is halted',
+                      'detail': 'No new signals or orders until you resume.', 'url': ''})
+    elif config.trading_halted:
+        items.append({'level': 'bad', 'title': 'Daily loss cap hit',
+                      'detail': f'Paused at -{config.daily_loss_cap_pct}% today. Resets next session.',
+                      'url': ''})
+    elif not config.auto_trade:
+        items.append({'level': 'warn', 'title': 'Auto-trade is off',
+                      'detail': 'Signals are logged but no orders are placed.',
+                      'url': reverse('dashboard:settings')})
+
+    if model_health['status'] == 'fail':
+        auc = model_health.get('auc')
+        detail = f"Out-of-sample AUC {auc:.2f}, " if auc is not None else ''
+        detail += f"beat equal-weight in {model_health['beat_ew_folds']}/{model_health['n_folds']} folds"
+        items.append({'level': 'bad', 'title': 'Model has no proven edge',
+                      'detail': f"{detail} (evaluate_model, {model_health['report_date']}).",
+                      'url': reverse('dashboard:backtests')})
+    elif model_health['status'] == 'missing':
+        items.append({'level': 'warn', 'title': 'Model not evaluated',
+                      'detail': 'Run python manage.py evaluate_model to check it out of sample.',
+                      'url': ''})
+
+    stop = float(config.stop_loss_pct or 0)
+    if stop:
+        near = [p for p in positions if p.pnl_pct is not None and float(p.pnl_pct) <= -0.75 * stop]
+        if near:
+            names = ', '.join(f'{p.symbol} {float(p.pnl_pct):+.1f}%' for p in near[:3])
+            items.append({'level': 'warn', 'title': f'{len(near)} position{"s" if len(near) != 1 else ""} near stop loss',
+                          'detail': f'{names} · stop {stop:g}%', 'url': reverse('dashboard:positions')})
+
+    today = timezone.localdate()
+    blocked = list(
+        Signal.objects.filter(created_at__date=today, acted_on=False)
+        .exclude(blocked_reason='').values_list('blocked_reason', flat=True)
+    )
+    if blocked:
+        reason, _ = _c.Counter(blocked).most_common(1)[0]
+        items.append({'level': 'warn', 'title': f'{len(blocked)} signal{"s" if len(blocked) != 1 else ""} blocked today',
+                      'detail': f'Most often: {reason}', 'url': reverse('dashboard:signals')})
+
+    last = PortfolioSnapshot.objects.first()
+    if last is None:
+        items.append({'level': 'warn', 'title': 'No portfolio data yet',
+                      'detail': 'Start the scheduler or sync positions.', 'url': ''})
+    elif timezone.now() - last.created_at > datetime.timedelta(days=3):
+        items.append({'level': 'warn', 'title': 'Portfolio data is stale',
+                      'detail': f'Last sync {last.created_at:%b %d %H:%M}. Is the scheduler running?', 'url': ''})
+    else:
+        items.append({'level': 'ok', 'title': 'Data is fresh',
+                      'detail': f'Last portfolio sync {last.created_at:%b %d %H:%M}.', 'url': ''})
+
+    order = {'bad': 0, 'warn': 1, 'ok': 2}
+    return sorted(items, key=lambda it: order[it['level']])
+
+
+def _pnl_bars() -> list[dict]:
+    """Realised P&L by symbol, with bar widths as % of half the track."""
+    rows = json.loads(_pnl_by_symbol())
+    top = max((abs(r['pnl']) for r in rows), default=0) or 1
+    return [{**r, 'width': abs(r['pnl']) / top * 50} for r in rows[:12]]
+
+
+def _holdings_news(symbols: list[str], limit: int = 6) -> list:
+    """Latest articles that mention a held symbol, else the latest overall."""
+    recent = list(NewsArticle.objects.all()[:200])
+    held = set(symbols)
+    matched = [a for a in recent if held.intersection(a.tickers or [])]
+    return (matched or recent)[:limit]
+
+
 @login_required
 def home(request):
     import datetime
+
     from market.models import MarketRegime
 
-    snapshot = PortfolioSnapshot.objects.first()
-    ticker_filter = request.GET.get('ticker', '').upper().strip()
-    articles_qs = NewsArticle.objects.all()
-    if ticker_filter:
-        articles_qs = articles_qs.filter(tickers__contains=ticker_filter)
+    from .model_health import live_model_health
 
+    positions = _positions_context()['positions']
+    model_health = live_model_health()
     regime_obj = MarketRegime.objects.filter(date=datetime.date.today()).first()
-    current_regime = regime_obj.regime if regime_obj else None
-    vix_close = regime_obj.vix_close if regime_obj else None
 
     context = {
-        'snapshot': snapshot,
-        'ticker_filter': ticker_filter,
-        'articles': list(articles_qs[:100]),
-        'model_info': _model_info(),
+        **_kpis(),
+        'chart_data': _equity_chart_data(),
+        'attention': _attention_items(positions, model_health),
         'performance_stats': _performance_stats(),
-        'pnl_by_symbol_json': _pnl_by_symbol(),
-        'chart_data_json': _equity_chart_json(),
-        'current_regime': current_regime,
-        'vix_close': vix_close,
+        'pnl_bars': _pnl_bars(),
+        'news': _holdings_news([p.symbol for p in positions]),
+        'holding_symbols': [p.symbol for p in positions],
+        'model_info': _model_info(),
+        'model_health': model_health,
+        'current_regime': regime_obj.regime if regime_obj else None,
+        'vix_close': regime_obj.vix_close if regime_obj else None,
     }
     return render(request, 'dashboard/home.html', context)
+
+
+@login_required
+def news(request):
+    ticker_filter = request.GET.get('ticker', '').upper().strip()
+    articles = list(NewsArticle.objects.all()[:300])
+    if ticker_filter:
+        articles = [a for a in articles if ticker_filter in (a.tickers or [])]
+    return render(request, 'dashboard/news.html', {
+        'articles': articles[:100],
+        'ticker_filter': ticker_filter,
+    })
 
 
 def _positions_context() -> dict:
     """
     Open positions plus totals for the positions table.
 
-    Each position gets ``pnl_pct``: unrealised P&L as a % of cost basis
-    (qty x avg entry). Signed qty means this also works for shorts.
+    Each position gets ``pnl_pct`` (unrealised P&L as a % of cost basis,
+    |qty| x avg entry, so shorts work too), ``market_value``, ``weight_pct``
+    (% of latest equity) and ``weight_bar`` (weight as % of the per-position
+    cap, for the bar).
     """
+    snapshot = PortfolioSnapshot.objects.first()
+    equity = snapshot.equity if snapshot else None
+    cap = Decimal(str(get_active_config().max_position_pct))
     positions = list(Position.objects.all().order_by('symbol'))
     for pos in positions:
         cost_basis = abs(pos.qty * pos.avg_entry_price)
         pos.pnl_pct = (pos.unrealized_pnl / cost_basis * 100) if cost_basis else None
+        pos.market_value = abs(pos.qty * pos.current_price)
+        pos.weight_pct = (pos.market_value / equity * 100) if equity else None
+        pos.weight_bar = min(pos.weight_pct / cap * 100, 100) if (pos.weight_pct is not None and cap) else 0
     return {
         'positions': positions,
         'total_pnl': sum((p.unrealized_pnl for p in positions), 0),
+        'market_value': sum((p.market_value for p in positions), 0),
         'has_profitable': any(p.unrealized_pnl > 0 for p in positions),
+        'max_position_pct': cap,
     }
 
 
@@ -180,14 +357,33 @@ def positions(request):
     return render(request, 'dashboard/positions.html', _positions_context())
 
 
+PAGE_SIZE = 50
+
+
+def _page(request, qs):
+    """Paginate a queryset with ?page=, PAGE_SIZE rows a page."""
+    from django.core.paginator import Paginator
+    return Paginator(qs, PAGE_SIZE).get_page(request.GET.get('page'))
+
+
+def _symbol_query(request) -> str:
+    return request.GET.get('q', '').upper().strip()
+
+
 @login_required
 def orders(request):
     status_filter = request.GET.get('status', '')
+    q = _symbol_query(request)
     qs = Order.objects.select_related('signal').order_by('-created_at')
     if status_filter:
         qs = qs.filter(status=status_filter)
+    if q:
+        qs = qs.filter(symbol__startswith=q)
+    page = _page(request, qs)
     context = {
-        'orders': qs[:200],
+        'orders': page.object_list,
+        'page': page,
+        'q': q,
         'status_filter': status_filter,
         'status_choices': Order.STATUS_CHOICES,
     }
@@ -197,11 +393,17 @@ def orders(request):
 @login_required
 def signals(request):
     direction_filter = request.GET.get('direction', '')
+    q = _symbol_query(request)
     qs = Signal.objects.order_by('-created_at')
     if direction_filter:
         qs = qs.filter(direction=direction_filter)
+    if q:
+        qs = qs.filter(symbol__startswith=q)
+    page = _page(request, qs)
     context = {
-        'signals': qs[:200],
+        'signals': page.object_list,
+        'page': page,
+        'q': q,
         'direction_filter': direction_filter,
         'signal_directions': Signal.DIRECTION_CHOICES,
     }
@@ -344,21 +546,7 @@ def query_model(request):
 
 @login_required
 def htmx_portfolio_stats(request):
-    snapshot = PortfolioSnapshot.objects.first()
-    return render(
-        request,
-        'dashboard/partials/portfolio_stats.html',
-        {'snapshot': snapshot, 'performance_stats': _performance_stats()},
-    )
-
-
-def _equity_chart_json() -> str:
-    """Daily equity points (last value per day) for the equity chart."""
-    snapshots = PortfolioSnapshot.objects.order_by('created_at')[:500]
-    seen = {}
-    for s in snapshots:
-        seen[s.created_at.strftime('%Y-%m-%d')] = float(s.equity)
-    return json.dumps([{'time': t, 'value': v} for t, v in sorted(seen.items())])
+    return render(request, 'dashboard/partials/kpi_strip.html', _kpis())
 
 
 @login_required
@@ -366,7 +554,7 @@ def htmx_equity_chart(request):
     return render(
         request,
         'dashboard/partials/equity_chart.html',
-        {'chart_data_json': _equity_chart_json()},
+        {'chart_data': _equity_chart_data()},
     )
 
 

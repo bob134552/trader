@@ -1,29 +1,113 @@
-{% if chart_data_json and chart_data_json != "[]" %}
-<div id="tv-chart" style="height:280px;"></div>
-<script>
-(function() {
-  const container = document.getElementById('tv-chart');
-  const chart = LightweightCharts.createChart(container, {
-    layout: { background: { color: '#18181b' }, textColor: '#a1a1aa' },
-    grid: { vertLines: { color: '#27272a' }, horzLines: { color: '#27272a' } },
-    width: container.clientWidth,
-    height: 280,
-    timeScale: { borderColor: '#3f3f46' },
-    rightPriceScale: { borderColor: '#3f3f46' },
-  });
-  const series = chart.addAreaSeries({
-    lineColor: '#6366f1',
-    topColor: 'rgba(99,102,241,0.3)',
-    bottomColor: 'rgba(99,102,241,0)',
-    lineWidth: 2,
-  });
-  series.setData({{ chart_data_json|safe }});
-  chart.timeScale().fitContent();
-  window.addEventListener('resize', () => chart.applyOptions({ width: container.clientWidth }));
-})();
-</script>
-{% else %}
-<div class="h-64 flex items-center justify-center text-zinc-600 text-sm">
+{# Equity vs SPY, both indexed to 100 at the first visible day, plus drawdown from peak. #}
+{{ chart_data|json_script:"equity-data" }}
+<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-4 text-xs text-zinc-400" id="eq-legend">
+    <span class="inline-flex items-center gap-1.5"><span class="inline-block h-0.5 w-3.5 rounded bg-[#338ced]"></span>Portfolio <span class="font-mono text-zinc-200" data-v="equity"></span></span>
+    <span class="inline-flex items-center gap-1.5" data-spy-legend><span class="inline-block h-0.5 w-3.5 rounded bg-[#e76624]"></span>SPY <span class="font-mono text-zinc-200" data-v="spy"></span></span>
+    <span class="font-mono text-zinc-500" data-v="date"></span>
+  </div>
+  <div class="inline-flex gap-0.5 rounded-md bg-zinc-800 p-0.5" role="group" aria-label="Date range" id="eq-range">
+    <button type="button" data-range="1M" class="range-chip">1M</button>
+    <button type="button" data-range="3M" class="range-chip">3M</button>
+    <button type="button" data-range="YTD" class="range-chip">YTD</button>
+    <button type="button" data-range="1Y" class="range-chip">1Y</button>
+    <button type="button" data-range="All" class="range-chip" aria-pressed="true">All</button>
+  </div>
+</div>
+<div id="eq-empty" class="hidden h-64 items-center justify-center text-sm text-zinc-600">
   No equity history yet. Portfolio snapshots are recorded every 5 minutes during market hours.
 </div>
-{% endif %}
+<div id="eq-chart" class="h-64"></div>
+<p id="spy-missing" class="mt-2 hidden text-xs text-zinc-500">
+  No SPY bars stored, so there's no benchmark line. Add SPY to the universe and sync daily bars.
+</p>
+<div class="mb-1 mt-4 flex items-center justify-between text-xs">
+  <span class="font-medium text-zinc-400">Drawdown from peak</span>
+  <span class="font-mono text-zinc-500" id="dd-max"></span>
+</div>
+<div id="dd-chart" class="h-24"></div>
+<script>
+(function () {
+  const data = JSON.parse(document.getElementById('equity-data').textContent);
+  const eq = data.equity || [], spy = data.spy || [];
+  const box = document.getElementById('eq-chart'), ddBox = document.getElementById('dd-chart');
+  if (!eq.length) {
+    box.remove(); ddBox.parentElement.querySelector('#dd-max').closest('div').remove(); ddBox.remove();
+    const e = document.getElementById('eq-empty'); e.classList.remove('hidden'); e.classList.add('flex');
+    return;
+  }
+  if (!spy.length) {
+    document.getElementById('spy-missing').classList.remove('hidden');
+    document.querySelector('[data-spy-legend]').remove();
+  }
+  const base = {
+    autoSize: true,
+    layout: { background: { color: 'transparent' }, textColor: '#71717a', fontSize: 11 },
+    grid: { vertLines: { visible: false }, horzLines: { color: '#27272a' } },
+    rightPriceScale: { borderVisible: false },
+    timeScale: { borderVisible: false },
+    crosshair: { vertLine: { color: '#52525b', labelBackgroundColor: '#27272a' }, horzLine: { visible: false, labelVisible: false } },
+    handleScroll: false, handleScale: false,
+  };
+  // Mode 3 = IndexedTo100: both lines start at 100 on the first visible day.
+  const chart = LightweightCharts.createChart(box, { ...base, rightPriceScale: { ...base.rightPriceScale, mode: 3 } });
+  const spySeries = spy.length ? chart.addLineSeries({ color: '#e76624', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false }) : null;
+  const eqSeries = chart.addAreaSeries({
+    lineColor: '#338ced', topColor: 'rgba(51,140,237,0.22)', bottomColor: 'rgba(51,140,237,0)',
+    lineWidth: 2, priceLineVisible: false,
+  });
+  eqSeries.setData(eq);
+  if (spySeries) spySeries.setData(spy);
+
+  let peak = -Infinity;
+  const dd = eq.map(p => { peak = Math.max(peak, p.value); return { time: p.time, value: (p.value / peak - 1) * 100 }; });
+  document.getElementById('dd-max').textContent = 'max ' + Math.min(...dd.map(p => p.value)).toFixed(2) + '%';
+  const ddChart = LightweightCharts.createChart(ddBox, { ...base, timeScale: { ...base.timeScale, visible: false } });
+  const ddSeries = ddChart.addBaselineSeries({
+    baseValue: { type: 'price', price: 0 },
+    bottomLineColor: '#f06464', bottomFillColor1: 'rgba(240,100,100,0.05)', bottomFillColor2: 'rgba(240,100,100,0.25)',
+    topLineColor: '#f06464', topFillColor1: 'transparent', topFillColor2: 'transparent',
+    lineWidth: 1.5, priceLineVisible: false,
+    priceFormat: { type: 'custom', formatter: v => v.toFixed(1) + '%' },
+  });
+  ddSeries.setData(dd);
+
+  // Keep the drawdown pane on the same dates as the main chart.
+  chart.timeScale().subscribeVisibleTimeRangeChange(r => { if (r) ddChart.timeScale().setVisibleRange(r); });
+
+  // Legend shows values at the hovered day, else the latest.
+  const legend = document.getElementById('eq-legend');
+  const fmt$ = v => '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const spyBy = new Map(spy.map(p => [p.time, p.value]));
+  function showAt(time) {
+    const e = eq.find(p => p.time === time) || eq[eq.length - 1];
+    legend.querySelector('[data-v=equity]').textContent = fmt$(e.value);
+    const sv = spyBy.get(e.time);
+    const spyEl = legend.querySelector('[data-v=spy]');
+    if (spyEl) spyEl.textContent = sv ? sv.toFixed(2) : '—';
+    legend.querySelector('[data-v=date]').textContent = e.time;
+  }
+  showAt(null);
+  chart.subscribeCrosshairMove(p => showAt(p && p.time ? (typeof p.time === 'string' ? p.time :
+    `${p.time.year}-${String(p.time.month).padStart(2, '0')}-${String(p.time.day).padStart(2, '0')}`) : null));
+
+  // Range chips.
+  const last = new Date(eq[eq.length - 1].time + 'T00:00:00');
+  const iso = d => d.toISOString().slice(0, 10);
+  function setRange(r) {
+    if (r === 'All') { chart.timeScale().fitContent(); return; }
+    const from = new Date(last);
+    if (r === '1M') from.setMonth(from.getMonth() - 1);
+    if (r === '3M') from.setMonth(from.getMonth() - 3);
+    if (r === '1Y') from.setFullYear(from.getFullYear() - 1);
+    if (r === 'YTD') { from.setMonth(0); from.setDate(1); }
+    const start = iso(from) < eq[0].time ? eq[0].time : iso(from);
+    chart.timeScale().setVisibleRange({ from: start, to: eq[eq.length - 1].time });
+  }
+  document.querySelectorAll('#eq-range [data-range]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#eq-range [data-range]').forEach(x => x.setAttribute('aria-pressed', x === b));
+    setRange(b.dataset.range);
+  }));
+  setRange('All');
+})();
+</script>

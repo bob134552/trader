@@ -3,15 +3,7 @@
 {% block title %}Positions{% endblock %}
 
 {% block content %}
-<div class="flex items-center justify-between mb-6">
-  <h1 class="text-xl font-semibold">Open Positions</h1>
-  <button class="text-xs text-zinc-400 hover:text-white border border-zinc-700 rounded px-3 py-1"
-          hx-get="{% url 'dashboard:htmx_positions_table' %}"
-          hx-target="#positions-wrap"
-          hx-swap="innerHTML">
-    Refresh
-  </button>
-</div>
+{% include "dashboard/partials/portfolio_tabs.html" with active="positions" %}
 
 <div id="positions-wrap"
      hx-get="{% url 'dashboard:htmx_positions_table' %}"
@@ -23,7 +15,8 @@
 <script>
 (function () {
   // col index → 0-based, numeric columns parsed as floats, others as strings
-  const NUMERIC_COLS = new Set([1, 2, 3, 4, 5]);
+  const NUMERIC_COLS = new Set([1, 2, 3, 4, 5, 6, 7]);
+  const ACTION_COL = 8;
 
   let sortCol = null;
   let sortAsc = true;
@@ -31,7 +24,7 @@
   function cellValue(row, col) {
     const cell = row.querySelectorAll('td')[col];
     if (!cell) return '';
-    const raw = cell.textContent.replace(/[$+%]/g, '').trim();
+    const raw = cell.textContent.replace(/[^0-9.\-a-zA-Z]/g, '').trim();
     return NUMERIC_COLS.has(col) ? (parseFloat(raw) || 0) : raw.toLowerCase();
   }
 
@@ -75,9 +68,10 @@
   function attachHeaders() {
     const wrap = document.getElementById('positions-wrap');
     const ths = wrap && wrap.querySelectorAll('thead th');
+    if (ths && ths.length !== ACTION_COL + 1) return;
     if (!ths) return;
     ths.forEach((th, i) => {
-      if (i === 6) return; // Action column — not sortable
+      if (i === ACTION_COL) return; // not sortable
       th.dataset.sortCol = i;
       th.style.cursor = 'pointer';
       th.title = 'Click to sort';
