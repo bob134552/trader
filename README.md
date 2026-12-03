@@ -71,8 +71,8 @@ python manage.py run_backtest --symbols AAPL MSFT NVDA AMZN GOOGL META JPM XOM J
 ## 2. Clone and Set Up the Environment
 
 ```bash
-git clone <your-repo-url>
-cd trading
+git clone https://github.com/bob134552/trader.git
+cd trader
 
 # Create a virtual environment with Python 3.13
 py -3.13 -m venv env          # Windows
@@ -83,19 +83,43 @@ python3.13 -m venv env        # Mac/Linux
 source env/bin/activate        # Mac/Linux
 
 pip install -r requirements.txt
+pip install --no-deps -r requirements-nodeps.txt   # pandas-ta, see note below
+
+# Optional: FinBERT news sentiment (~2 GB). Without it the app uses VADER.
+pip install -r requirements-finbert.txt
 ```
+
+`requirements.txt` lists only the packages the code imports; pip pulls in the rest.
+`pandas-ta` is installed separately with `--no-deps` because it pins `numba==0.61.2`,
+which clashes with `lib-pybroker`'s `numba>=0.64`. It runs fine on the newer numba.
 
 ---
 
 ## 3. Configure Environment Variables
 
-Open `.env` in the project root and fill in your values:
+Copy the template and fill in your values:
+
+```bash
+cp .env.example .env        # Mac/Linux
+copy .env.example .env      # Windows
+```
 
 ```env
+DEBUG=True
 SECRET_KEY=replace-this-with-a-long-random-string
 ALPACA_API_KEY=your-alpaca-api-key-id
 ALPACA_SECRET_KEY=your-alpaca-secret-key
 ```
+
+| Variable | Default | Notes |
+|---|---|---|
+| `DEBUG` | `False` | Set `True` on your own machine. Leave it off anywhere else. |
+| `SECRET_KEY` | none | Required when `DEBUG` is off: the app refuses to start without it. With `DEBUG=True` a throwaway dev key is used if it is blank. |
+| `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Comma-separated. Add your hostname or LAN IP to reach the dashboard from another device. |
+| `ALPACA_API_KEY` / `ALPACA_SECRET_KEY` | none | Paper keys from step 1. |
+| `ALPACA_PAPER` | `True` | See below. |
+| `QUIVER_API_KEY` | none | Optional. Congressional-trade data; the job skips itself without it. |
+| `DB_ENGINE` + `DB_*` | SQLite | Set `DB_ENGINE=postgres` and the `DB_*` values to use PostgreSQL. |
 
 Generate a secure `SECRET_KEY`:
 
@@ -320,9 +344,12 @@ Tune the `STRONG = 0.3` threshold in `strategy/tasks.py`.
 ## Project Structure
 
 ```
-trading/
+trader/
   manage.py
-  requirements.txt
+  requirements.txt            ← direct dependencies
+  requirements-nodeps.txt     ← pandas-ta (install with --no-deps)
+  requirements-finbert.txt    ← optional FinBERT (transformers, torch)
+  .env.example                ← template for .env
   .env                        ← secrets, never committed
   models/
     lgbm_YYYYMMDD_HHMMSS.pkl  ← trained model (timestamped, created by train_model)
@@ -383,6 +410,8 @@ trading/
 ```bash
 python manage.py test
 ```
+
+Tests need `SECRET_KEY` or `DEBUG=True` in `.env` like the app does.
 
 These cover the risk engine (every veto rule), position sizing, the benchmark maths, a check that no indicator feature uses future bars, and the backtest's data handling. CI runs them on every push (`.github/workflows/tests.yml`).
 
