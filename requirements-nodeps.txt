@@ -1,0 +1,6 @@
+# Install with: pip install --no-deps -r requirements-nodeps.txt
+# pandas-ta 0.4.71b0 pins numba==0.61.2, but lib-pybroker 1.2.12 needs numba>=0.64.
+# It works fine on numba 0.65, so install it without letting pip resolve its pins.
+# Its real deps (numba, numpy, pandas, tqdm) come from requirements.txt.
+pandas-ta==0.4.71b0
+tqdm>=4.67.1
