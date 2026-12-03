@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 import os
 
@@ -20,16 +21,33 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
+def _env_bool(name, default=False):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ('1', 'true', 'yes', 'on')
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-fallback-dev-only')
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+def _env_list(name):
+    return [item.strip() for item in os.environ.get(name, '').split(',') if item.strip()]
 
-ALLOWED_HOSTS = []
+
+# Off unless DEBUG=True is set in .env. Never run with DEBUG on outside your own machine.
+DEBUG = _env_bool('DEBUG', default=False)
+
+# Required when DEBUG is off. With DEBUG on, a throwaway dev key is used if unset.
+SECRET_KEY = os.environ.get('SECRET_KEY', '')
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'django-insecure-dev-only-key-do-not-use-in-production'
+    else:
+        raise ImproperlyConfigured(
+            'SECRET_KEY is not set. Add it to .env (see .env.example), '
+            'or set DEBUG=True for local development.'
+        )
+
+# Comma-separated, e.g. "trader.example.com,192.168.1.10". Defaults to this machine only.
+ALLOWED_HOSTS = _env_list('ALLOWED_HOSTS') or ['localhost', '127.0.0.1', '[::1]']
 
 
 # Application definition
@@ -149,6 +167,7 @@ USE_TZ = True
 STATIC_URL = "static/"
 
 # Logging
+(BASE_DIR / 'logs').mkdir(exist_ok=True)
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,

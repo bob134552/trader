@@ -15,13 +15,15 @@ jobs:
           python-version: '3.13'  # 3.14 breaks numba (LightGBM dependency)
           cache: pip
 
-      # FinBERT (torch/transformers) is optional at runtime and unused by tests:
-      # skip ~2 GB of downloads. Sentiment falls back to VADER.
+      # FinBERT (requirements-finbert.txt) is optional and unused by tests,
+      # so CI skips its ~2 GB of downloads. Sentiment falls back to VADER.
       - name: Install dependencies
         run: |
-          grep -viE '^(torch|transformers)' requirements.txt > requirements-ci.txt
-          pip install -r requirements-ci.txt
+          pip install -r requirements.txt
+          pip install --no-deps -r requirements-nodeps.txt
 
       # No DB_ENGINE set, so settings fall back to SQLite.
       - name: Run tests
+        env:
+          SECRET_KEY: ci-only-not-secret
         run: python manage.py test --noinput
