@@ -44,8 +44,6 @@ class StrategyConfigForm(forms.ModelForm):
             # Phase 5
             'max_total_long_pct',
             'max_total_short_pct',
-            # Phase 6b
-            'shadow_mode',
             # Phase 7
             'congress_mode',
             'congress_lookback_days',
@@ -68,7 +66,6 @@ class StrategyConfigForm(forms.ModelForm):
             'take_profit_2_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '0.25'}),
             'max_total_long_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '5'}),
             'max_total_short_pct': forms.NumberInput(attrs={'class': 'input-field', 'step': '5'}),
-            'shadow_mode': forms.CheckboxInput(attrs=_checkbox),
             'congress_mode': forms.CheckboxInput(attrs=_checkbox),
             'congress_lookback_days': forms.NumberInput(attrs={'class': 'input-field', 'step': '1', 'min': '1'}),
             'gov_awards_mode': forms.CheckboxInput(attrs=_checkbox),
@@ -88,7 +85,6 @@ class StrategyConfigForm(forms.ModelForm):
             'take_profit_2_pct': 'Take-profit 2 (%)',
             'max_total_long_pct': 'Max total long exposure (%)',
             'max_total_short_pct': 'Max total short exposure (%)',
-            'shadow_mode': 'Shadow / paper mode',
             'congress_mode': 'Congress mode (Pelosi mode)',
             'congress_lookback_days': 'Congress lookback (days)',
             'gov_awards_mode': 'Government awards boost',

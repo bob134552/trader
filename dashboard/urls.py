@@ -11,6 +11,7 @@ urlpatterns = [
     path('signals/', views.signals, name='signals'),
     path('backtests/', views.backtests, name='backtests'),
     path('settings/', views.settings_view, name='settings'),
+    path('trading/toggle/', views.toggle_trading, name='toggle_trading'),
     path('query/', views.query_model, name='query'),
     # HTMX partials
     path('htmx/portfolio-stats/', views.htmx_portfolio_stats, name='htmx_portfolio_stats'),

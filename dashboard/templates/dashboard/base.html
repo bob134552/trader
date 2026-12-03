@@ -3,83 +3,109 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}Trader{% endblock %} — Trader</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            zinc: {
-              950: '#09090b',
-            }
-          }
-        }
-      }
-    }
-  </script>
-  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+  <title>{% block title %}Trader{% endblock %} · Trader</title>
+  <link rel="stylesheet" href="{% static 'dashboard/css/app.css' %}">
+  <script src="{% static 'dashboard/vendor/htmx-2.0.4.min.js' %}" defer></script>
   {% block extra_head %}{% endblock %}
 </head>
-<body class="h-full text-zinc-100 font-sans antialiased">
+<body class="h-full font-sans text-zinc-100 antialiased" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+{% with url_name=request.resolver_match.url_name %}
+<div class="flex min-h-full">
 
-  <div class="min-h-full flex flex-col">
-    <!-- Nav -->
-    <nav class="bg-zinc-900 border-b border-zinc-800 px-4 py-3 flex items-center gap-6 sticky top-0 z-10">
-      <span class="font-semibold text-white tracking-wide">Trader</span>
-      <a href="{% url 'dashboard:home' %}"
-         class="text-sm {% if request.resolver_match.url_name == 'home' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
-        Home
-      </a>
-      <a href="{% url 'dashboard:positions' %}"
-         class="text-sm {% if request.resolver_match.url_name == 'positions' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
-        Positions
-      </a>
-      <a href="{% url 'dashboard:orders' %}"
-         class="text-sm {% if request.resolver_match.url_name == 'orders' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
-        Orders
-      </a>
-      <a href="{% url 'dashboard:signals' %}"
-         class="text-sm {% if request.resolver_match.url_name == 'signals' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
-        Signals
-      </a>
-      <a href="{% url 'dashboard:backtests' %}"
-         class="text-sm {% if request.resolver_match.url_name == 'backtests' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
-        Backtests
-      </a>
-      <a href="{% url 'dashboard:market' %}"
-         class="text-sm {% if request.resolver_match.url_name == 'market' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
-        Market
-      </a>
-      <a href="{% url 'dashboard:query' %}"
-         class="text-sm {% if request.resolver_match.url_name == 'query' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
-        Query
-      </a>
-      <a href="{% url 'dashboard:settings' %}"
-         class="ml-auto text-sm {% if request.resolver_match.url_name == 'settings' %}text-white font-medium{% else %}text-zinc-400 hover:text-white{% endif %}">
-        Settings
-      </a>
-      <a href="{% url 'admin:index' %}" class="text-sm text-zinc-400 hover:text-white">Admin</a>
+  <!-- Sidebar (md and up) -->
+  <aside class="sticky top-0 hidden h-screen w-52 shrink-0 flex-col border-r border-zinc-800 bg-zinc-900 px-2.5 py-4 md:flex">
+    <a href="{% url 'dashboard:home' %}" class="flex items-center gap-2 px-2.5 pb-2 text-base font-semibold text-white">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><rect x="1" y="1" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 13l4-4 3 3 5-6" fill="none" stroke="#818cf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Trader
+    </a>
+    <nav class="flex flex-col gap-0.5" aria-label="Main">
+      <p class="nav-group">Trading</p>
+      <a href="{% url 'dashboard:home' %}" class="nav-link" {% if url_name == 'home' %}aria-current="page"{% endif %}>Overview</a>
+      <a href="{% url 'dashboard:positions' %}" class="nav-link" {% if url_name == 'positions' %}aria-current="page"{% endif %}>Positions</a>
+      <a href="{% url 'dashboard:orders' %}" class="nav-link" {% if url_name == 'orders' %}aria-current="page"{% endif %}>Orders</a>
+      <a href="{% url 'dashboard:signals' %}" class="nav-link" {% if url_name == 'signals' %}aria-current="page"{% endif %}>Signals</a>
+      <p class="nav-group">Research</p>
+      <a href="{% url 'dashboard:market' %}" class="nav-link" {% if url_name == 'market' %}aria-current="page"{% endif %}>Market</a>
+      <a href="{% url 'dashboard:query' %}" class="nav-link" {% if url_name == 'query' %}aria-current="page"{% endif %}>Query model</a>
+      <a href="{% url 'dashboard:backtests' %}" class="nav-link" {% if url_name == 'backtests' %}aria-current="page"{% endif %}>Backtests</a>
+      <p class="nav-group">Setup</p>
+      <a href="{% url 'dashboard:settings' %}" class="nav-link" {% if url_name == 'settings' %}aria-current="page"{% endif %}>Settings</a>
     </nav>
+    <div class="mt-auto flex flex-col gap-1 border-t border-zinc-800 px-2.5 pt-3 text-xs text-zinc-500">
+      <span class="text-zinc-300">{{ request.user.get_username }}</span>
+      <a href="{% url 'admin:index' %}" class="hover:text-white">Django admin</a>
+      <form method="post" action="{% url 'logout' %}">
+        {% csrf_token %}
+        <button type="submit" class="hover:text-white">Sign out</button>
+      </form>
+    </div>
+  </aside>
+
+  <div class="flex min-w-0 flex-1 flex-col">
+
+    <!-- Top bar: account and strategy state, always visible -->
+    <header class="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-900/95 backdrop-blur">
+      <div class="flex flex-wrap items-center gap-2 px-4 py-2.5 md:px-6">
+        <a href="{% url 'dashboard:home' %}" class="mr-1 font-semibold text-white md:hidden">Trader</a>
+        <span class="pill pill-paper" title="All orders go to the Alpaca paper account. Live trading is disabled in code.">PAPER</span>
+        {% if strategy_config %}
+          {% if not strategy_config.enabled %}
+            <span class="pill pill-bad"><span class="pill-dot"></span>Halted · no new signals</span>
+          {% elif strategy_config.trading_halted %}
+            <span class="pill pill-bad" title="Resets at the next market open."><span class="pill-dot"></span>Daily loss cap hit · paused</span>
+          {% elif strategy_config.auto_trade %}
+            <span class="pill pill-ok"><span class="pill-dot"></span>Running · auto-trade on</span>
+          {% else %}
+            <span class="pill pill-warn"><span class="pill-dot"></span>Running · signals only</span>
+          {% endif %}
+        {% endif %}
+        <span class="pill" title="Time of the last portfolio snapshot.">
+          {% if last_sync_at %}Synced {{ last_sync_at|timesince }} ago{% else %}Not synced yet{% endif %}
+        </span>
+        <span class="flex-1"></span>
+        {% if strategy_config %}
+        <form method="post" action="{% url 'dashboard:toggle_trading' %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          {% if strategy_config.enabled %}
+          <button type="submit" class="btn btn-danger" title="Stop generating signals and placing orders.">Halt trading</button>
+          {% else %}
+          <button type="submit" class="btn btn-primary">Resume trading</button>
+          {% endif %}
+        </form>
+        {% endif %}
+      </div>
+      <!-- Compact nav below md -->
+      <nav class="flex gap-1 overflow-x-auto border-t border-zinc-800 px-3 py-1.5 md:hidden" aria-label="Main">
+        <a href="{% url 'dashboard:home' %}" class="nav-link shrink-0" {% if url_name == 'home' %}aria-current="page"{% endif %}>Overview</a>
+        <a href="{% url 'dashboard:positions' %}" class="nav-link shrink-0" {% if url_name == 'positions' %}aria-current="page"{% endif %}>Positions</a>
+        <a href="{% url 'dashboard:orders' %}" class="nav-link shrink-0" {% if url_name == 'orders' %}aria-current="page"{% endif %}>Orders</a>
+        <a href="{% url 'dashboard:signals' %}" class="nav-link shrink-0" {% if url_name == 'signals' %}aria-current="page"{% endif %}>Signals</a>
+        <a href="{% url 'dashboard:market' %}" class="nav-link shrink-0" {% if url_name == 'market' %}aria-current="page"{% endif %}>Market</a>
+        <a href="{% url 'dashboard:query' %}" class="nav-link shrink-0" {% if url_name == 'query' %}aria-current="page"{% endif %}>Query</a>
+        <a href="{% url 'dashboard:backtests' %}" class="nav-link shrink-0" {% if url_name == 'backtests' %}aria-current="page"{% endif %}>Backtests</a>
+        <a href="{% url 'dashboard:settings' %}" class="nav-link shrink-0" {% if url_name == 'settings' %}aria-current="page"{% endif %}>Settings</a>
+      </nav>
+    </header>
 
     <!-- Messages -->
     {% if messages %}
-    <div class="px-6 pt-4 space-y-2">
+    <div class="space-y-2 px-4 pt-4 md:px-6">
       {% for message in messages %}
-      <div class="rounded px-4 py-2 text-sm
-        {% if message.tags == 'error' %}bg-red-900/50 text-red-300 border border-red-800
-        {% else %}bg-green-900/50 text-green-300 border border-green-800{% endif %}">
+      <div class="rounded-md border px-4 py-2 text-sm
+        {% if message.tags == 'error' %}border-red-800 bg-red-950/50 text-red-300
+        {% else %}border-emerald-800 bg-emerald-950/50 text-emerald-300{% endif %}">
         {{ message }}
       </div>
       {% endfor %}
     </div>
     {% endif %}
 
-    <!-- Page content -->
-    <main class="flex-1 px-6 py-6 max-w-screen-xl mx-auto w-full">
+    <main class="mx-auto w-full max-w-screen-xl flex-1 px-4 py-6 md:px-6">
       {% block content %}{% endblock %}
     </main>
   </div>
-
+</div>
+{% endwith %}
 </body>
 </html>

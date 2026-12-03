@@ -39,37 +39,62 @@ def _model_info() -> dict:
         return {}
 
 
+def _closed_trades() -> list[dict]:
+    """
+    Closed, acted-on signals with their dollar P&L.
+
+    P&L = (exit - entry) x shares, sign-flipped for SHORT. Shares come from the
+    signal's filled entry orders (buy for LONG, sell for SHORT). Older signals
+    with no linked fill fall back to 1 share, so they still count toward
+    win/loss but add only a per-share amount to the dollar totals.
+    """
+    from django.db.models import Q, Sum
+
+    qs = (
+        Signal.objects
+        .filter(
+            acted_on=True,
+            outcome__isnull=False,
+            entry_price__isnull=False,
+            exit_price__isnull=False,
+        )
+        .annotate(
+            long_qty=Sum('orders__qty', filter=Q(orders__side=Order.BUY, orders__status=Order.FILLED)),
+            short_qty=Sum('orders__qty', filter=Q(orders__side=Order.SELL, orders__status=Order.FILLED)),
+        )
+        .values('symbol', 'direction', 'entry_price', 'exit_price', 'outcome', 'long_qty', 'short_qty')
+    )
+    trades = []
+    for row in qs:
+        is_short = row['direction'] == Signal.SHORT
+        qty = row['short_qty'] if is_short else row['long_qty']
+        qty = float(qty) if qty else 1.0
+        per_share = float(row['exit_price']) - float(row['entry_price'])
+        if is_short:
+            per_share = -per_share
+        trades.append({
+            'symbol': row['symbol'],
+            'outcome': row['outcome'],
+            'pnl': per_share * qty,
+        })
+    return trades
+
+
 def _performance_stats() -> dict:
     """
-    Compute win/loss stats from Signal records that have confirmed outcomes.
+    Win/loss stats from closed trades, in dollars (price move x shares).
     Includes profit factor and avg win/loss for a more complete picture.
     """
-    qs = Signal.objects.filter(
-        acted_on=True,
-        outcome__isnull=False,
-        entry_price__isnull=False,
-        exit_price__isnull=False,
-    )
-    total = qs.count()
-    wins_qs = qs.filter(outcome=Signal.WIN)
-    losses_qs = qs.filter(outcome=Signal.LOSS)
-    wins = wins_qs.count()
-    losses = losses_qs.count()
+    trades = _closed_trades()
+    total = len(trades)
+    win_amounts = [abs(t['pnl']) for t in trades if t['outcome'] == Signal.WIN]
+    loss_amounts = [abs(t['pnl']) for t in trades if t['outcome'] != Signal.WIN]
+    wins = len(win_amounts)
+    losses = len(loss_amounts)
     acted_total = Signal.objects.filter(acted_on=True).count()
 
-    # Compute per-trade P&L amounts.
-    win_amounts = []
-    loss_amounts = []
-    for row in qs.values('direction', 'entry_price', 'exit_price', 'outcome'):
-        raw = float(row['exit_price']) - float(row['entry_price'])
-        pnl = -raw if row['direction'] == Signal.SHORT else raw
-        if row['outcome'] == Signal.WIN:
-            win_amounts.append(abs(pnl))
-        else:
-            loss_amounts.append(abs(pnl))
-
-    avg_win = round(sum(win_amounts) / len(win_amounts), 2) if win_amounts else None
-    avg_loss = round(sum(loss_amounts) / len(loss_amounts), 2) if loss_amounts else None
+    avg_win = round(sum(win_amounts) / wins, 2) if wins else None
+    avg_loss = round(sum(loss_amounts) / losses, 2) if losses else None
     total_win = sum(win_amounts)
     total_loss = sum(loss_amounts)
     profit_factor = round(total_win / total_loss, 2) if total_loss > 0 else None
@@ -89,22 +114,11 @@ def _performance_stats() -> dict:
 
 def _pnl_by_symbol() -> str:
     """
-    Return a JSON-serialisable list of {symbol, pnl} dicts sorted by pnl desc.
-    Only includes signals with entry_price and exit_price set.
+    Return a JSON list of {symbol, pnl} dicts (dollars) sorted by pnl desc.
     """
-    qs = Signal.objects.filter(
-        acted_on=True,
-        outcome__isnull=False,
-        entry_price__isnull=False,
-        exit_price__isnull=False,
-    ).values('symbol', 'direction', 'entry_price', 'exit_price')
-
     pnl_map: dict[str, float] = collections.defaultdict(float)
-    for row in qs:
-        pnl = float(row['exit_price']) - float(row['entry_price'])
-        if row['direction'] == Signal.SHORT:
-            pnl = -pnl
-        pnl_map[row['symbol']] += pnl
+    for trade in _closed_trades():
+        pnl_map[trade['symbol']] += trade['pnl']
 
     data = sorted(
         [{'symbol': s, 'pnl': round(p, 2)} for s, p in pnl_map.items()],
@@ -136,19 +150,34 @@ def home(request):
         'model_info': _model_info(),
         'performance_stats': _performance_stats(),
         'pnl_by_symbol_json': _pnl_by_symbol(),
+        'chart_data_json': _equity_chart_json(),
         'current_regime': current_regime,
         'vix_close': vix_close,
     }
     return render(request, 'dashboard/home.html', context)
 
 
+def _positions_context() -> dict:
+    """
+    Open positions plus totals for the positions table.
+
+    Each position gets ``pnl_pct``: unrealised P&L as a % of cost basis
+    (qty x avg entry). Signed qty means this also works for shorts.
+    """
+    positions = list(Position.objects.all().order_by('symbol'))
+    for pos in positions:
+        cost_basis = abs(pos.qty * pos.avg_entry_price)
+        pos.pnl_pct = (pos.unrealized_pnl / cost_basis * 100) if cost_basis else None
+    return {
+        'positions': positions,
+        'total_pnl': sum((p.unrealized_pnl for p in positions), 0),
+        'has_profitable': any(p.unrealized_pnl > 0 for p in positions),
+    }
+
+
 @login_required
 def positions(request):
-    from django.db.models import Sum
-    positions_qs = Position.objects.all().order_by('symbol')
-    total_pnl = positions_qs.aggregate(t=Sum('unrealized_pnl'))['t'] or 0
-    context = {'positions': positions_qs, 'total_pnl': total_pnl}
-    return render(request, 'dashboard/positions.html', context)
+    return render(request, 'dashboard/positions.html', _positions_context())
 
 
 @login_required
@@ -227,6 +256,34 @@ def settings_view(request):
 
 
 @login_required
+def toggle_trading(request):
+    """
+    Kill switch from the top bar: flip StrategyConfig.enabled.
+
+    Halting stops new signals and orders. Open positions stay open.
+    """
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+
+    from django.utils.http import url_has_allowed_host_and_scheme
+
+    config = get_active_config()
+    config.enabled = not config.enabled
+    config.save(update_fields=['enabled', 'updated_at'])
+    if config.enabled:
+        messages.success(request, 'Trading resumed. New signals will be generated on the next run.')
+    else:
+        messages.success(request, 'Trading halted. No new signals or orders. Open positions are unchanged.')
+
+    next_url = request.POST.get('next', '')
+    if not url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    ):
+        next_url = 'dashboard:home'
+    return redirect(next_url)
+
+
+@login_required
 def backtests(request):
     runs = BacktestRun.objects.all()[:20]
     return render(request, 'dashboard/backtests.html', {'runs': runs})
@@ -286,19 +343,6 @@ def query_model(request):
 # --- HTMX partials -----------------------------------------------------------
 
 @login_required
-def news(request):
-    ticker_filter = request.GET.get('ticker', '').upper().strip()
-    qs = NewsArticle.objects.all()
-    if ticker_filter:
-        qs = qs.filter(tickers__contains=ticker_filter)
-    articles = list(qs[:100])
-    return render(request, 'dashboard/news.html', {
-        'articles': articles,
-        'ticker_filter': ticker_filter,
-    })
-
-
-@login_required
 def htmx_portfolio_stats(request):
     snapshot = PortfolioSnapshot.objects.first()
     return render(
@@ -308,36 +352,27 @@ def htmx_portfolio_stats(request):
     )
 
 
+def _equity_chart_json() -> str:
+    """Daily equity points (last value per day) for the equity chart."""
+    snapshots = PortfolioSnapshot.objects.order_by('created_at')[:500]
+    seen = {}
+    for s in snapshots:
+        seen[s.created_at.strftime('%Y-%m-%d')] = float(s.equity)
+    return json.dumps([{'time': t, 'value': v} for t, v in sorted(seen.items())])
+
+
 @login_required
 def htmx_equity_chart(request):
-    snapshots = PortfolioSnapshot.objects.order_by('created_at')[:500]
-    chart_data = [
-        {'time': s.created_at.strftime('%Y-%m-%d'), 'value': float(s.equity)}
-        for s in snapshots
-    ]
-    # Deduplicate by date (keep last value per day for daily chart).
-    seen = {}
-    for point in chart_data:
-        seen[point['time']] = point['value']
-    deduped = [{'time': t, 'value': v} for t, v in sorted(seen.items())]
     return render(
         request,
         'dashboard/partials/equity_chart.html',
-        {'chart_data_json': json.dumps(deduped)},
+        {'chart_data_json': _equity_chart_json()},
     )
 
 
 @login_required
 def htmx_positions_table(request):
-    from django.db.models import Sum
-    positions_qs = Position.objects.all().order_by('symbol')
-    total_pnl = positions_qs.aggregate(t=Sum('unrealized_pnl'))['t'] or 0
-    has_profitable = positions_qs.filter(unrealized_pnl__gt=0).exists()
-    return render(request, 'dashboard/partials/positions_table.html', {
-        'positions': positions_qs,
-        'total_pnl': total_pnl,
-        'has_profitable': has_profitable,
-    })
+    return render(request, 'dashboard/partials/positions_table.html', _positions_context())
 
 
 @login_required
