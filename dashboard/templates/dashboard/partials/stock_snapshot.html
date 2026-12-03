@@ -1,62 +1,27 @@
+{# Live quote strip for the Research page. Polls every 60 s. #}
 <div id="stock-metrics"
      hx-get="{% url 'dashboard:htmx_stock_snapshot' symbol %}"
-     hx-trigger="every 15s"
+     hx-trigger="{{ trigger|default:'every 60s' }}"
      hx-swap="outerHTML">
   {% if snap %}
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-
-    <div class="col-span-2 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-      <p class="text-xs text-zinc-500 mb-1">Price</p>
-      <p class="text-2xl font-semibold text-white">${{ snap.price|floatformat:2 }}</p>
+  <div class="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+    <div class="flex items-baseline gap-3">
+      <span class="font-mono text-2xl font-medium text-white">{{ snap.price|floatformat:2 }}</span>
       {% if snap.change is not None %}
-      <p class="text-xs mt-1
-          {% if snap.change >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
-        {% if snap.change >= 0 %}▲{% else %}▼{% endif %}
-        ${{ snap.change|floatformat:2 }}
+      <span class="font-mono text-sm {% if snap.change >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+        {% if snap.change >= 0 %}▲ +{% else %}▼ {% endif %}{{ snap.change|floatformat:2 }}
         ({% if snap.change_pct >= 0 %}+{% endif %}{{ snap.change_pct|floatformat:2 }}%)
-      </p>
+      </span>
       {% endif %}
     </div>
-
-    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-      <p class="text-xs text-zinc-500 mb-1">Open</p>
-      <p class="text-lg font-medium text-white">${{ snap.open|floatformat:2 }}</p>
-    </div>
-
-    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-      <p class="text-xs text-zinc-500 mb-1">Prev Close</p>
-      <p class="text-lg font-medium text-white">
-        {% if snap.prev_close %}${{ snap.prev_close|floatformat:2 }}{% else %}—{% endif %}
-      </p>
-    </div>
-
-    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-      <p class="text-xs text-zinc-500 mb-1">Day High</p>
-      <p class="text-lg font-medium text-green-400">${{ snap.high|floatformat:2 }}</p>
-    </div>
-
-    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-      <p class="text-xs text-zinc-500 mb-1">Day Low</p>
-      <p class="text-lg font-medium text-red-400">${{ snap.low|floatformat:2 }}</p>
-    </div>
-
-    <div class="col-span-2 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-      <p class="text-xs text-zinc-500 mb-1">Volume</p>
-      <p class="text-lg font-medium text-white">{{ snap.volume|floatformat:0 }}</p>
-    </div>
-
+    <dl class="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+      <div><dt class="eyebrow">Open</dt><dd class="font-mono text-zinc-200">{{ snap.open|floatformat:2 }}</dd></div>
+      <div><dt class="eyebrow">Day range</dt><dd class="font-mono text-zinc-200">{{ snap.low|floatformat:2 }}–{{ snap.high|floatformat:2 }}</dd></div>
+      <div><dt class="eyebrow">Prev close</dt><dd class="font-mono text-zinc-200">{% if snap.prev_close %}{{ snap.prev_close|floatformat:2 }}{% else %}—{% endif %}</dd></div>
+      <div><dt class="eyebrow">Volume</dt><dd class="font-mono text-zinc-200">{{ snap.volume|floatformat:"0g" }}</dd></div>
+    </dl>
   </div>
   {% else %}
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-    {% for _ in "12345678" %}
-    <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-      <p class="text-xs text-zinc-600 mb-1">—</p>
-      <p class="text-lg font-medium text-zinc-700">—</p>
-    </div>
-    {% endfor %}
-    <p class="col-span-8 text-xs text-zinc-600 mt-1">
-      Could not fetch live data for {{ symbol }}. Market may be closed or API key is not set.
-    </p>
-  </div>
+  <p class="text-xs text-zinc-500">{% if trigger %}Loading quote…{% else %}No live quote for {{ symbol }}. The market may be closed or the Alpaca keys aren't set.{% endif %}</p>
   {% endif %}
 </div>

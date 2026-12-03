@@ -1,0 +1,240 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block title %}{% if selected %}{{ selected }}{% else %}Research{% endif %}{% endblock %}
+
+{% block extra_head %}
+<script src="{% static 'dashboard/vendor/lightweight-charts-4.2.3.js' %}"></script>
+{% endblock %}
+
+{% block content %}
+<div class="flex flex-col gap-5 lg:flex-row lg:items-start">
+
+  <!-- Symbol list -->
+  <aside class="lg:sticky lg:top-20 lg:w-44 lg:shrink-0" aria-label="Symbols">
+    <form method="get" action="{% url 'dashboard:research' %}" role="search" class="mb-2">
+      <label for="symbol-search" class="sr-only">Ticker</label>
+      <input id="symbol-search" name="symbol" type="search" autocomplete="off" placeholder="Ticker or filter…"
+             class="input w-full font-mono uppercase placeholder:font-sans placeholder:normal-case">
+    </form>
+    <nav id="symbol-list" class="flex gap-1 overflow-x-auto pb-1 lg:max-h-[70vh] lg:flex-col lg:gap-0.5 lg:overflow-y-auto lg:pb-0">
+      {% for sym in symbols %}
+      <a href="{% url 'dashboard:research_symbol' sym %}" data-sym="{{ sym }}"
+         class="nav-link shrink-0 font-mono" {% if sym == selected %}aria-current="page"{% endif %}>{{ sym }}</a>
+      {% empty %}
+      <p class="text-xs text-zinc-500">No symbols. Add a watchlist in Settings or run populate_universe.</p>
+      {% endfor %}
+    </nav>
+    <p id="symbol-count" class="mt-2 hidden text-xs text-zinc-500 lg:block">{{ symbols|length }} symbol{{ symbols|length|pluralize }}</p>
+  </aside>
+
+  {% if selected %}
+  <div class="flex min-w-0 flex-1 flex-col gap-4">
+    <header class="flex flex-col gap-2">
+      <div class="flex flex-wrap items-center gap-3">
+        <h1 class="font-mono text-2xl font-semibold">{{ selected }}</h1>
+        {% if not in_universe %}<span class="pill">Not in your universe</span>{% endif %}
+      </div>
+      {% include "dashboard/partials/stock_snapshot.html" with symbol=selected snap=None trigger="load, every 60s" %}
+    </header>
+
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <!-- Price chart -->
+      <section class="card xl:col-span-2" aria-labelledby="px-title">
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="px-title" class="card-title">Daily price · past calls the bot acted on</h2>
+          <div class="inline-flex gap-0.5 rounded-md bg-zinc-800 p-0.5" role="group" aria-label="Date range" id="px-range">
+            <button type="button" data-range="1M" class="range-chip">1M</button>
+            <button type="button" data-range="6M" class="range-chip">6M</button>
+            <button type="button" data-range="1Y" class="range-chip" aria-pressed="true">1Y</button>
+            <button type="button" data-range="All" class="range-chip">2Y</button>
+          </div>
+        </div>
+        <div class="mb-2 flex flex-wrap gap-4 text-xs text-zinc-400">
+          <span class="inline-flex items-center gap-1.5"><span class="text-emerald-400">▲</span>LONG acted on</span>
+          <span class="inline-flex items-center gap-1.5"><span class="text-red-400">▼</span>SHORT acted on</span>
+          <span class="font-mono text-zinc-500" id="px-legend"></span>
+        </div>
+        {{ chart_data|json_script:"px-data" }}
+        <div id="px-chart" class="h-72"></div>
+        <p id="px-empty" class="hidden py-16 text-center text-sm text-zinc-500">
+          No daily bars stored for {{ selected }}. Sync bars for it to see the chart.
+        </p>
+      </section>
+
+      <div class="flex min-w-0 flex-col gap-4">
+        <!-- Model call -->
+        <section class="card" aria-labelledby="call-title">
+          <div class="mb-3 flex items-center justify-between gap-2">
+            <h2 id="call-title" class="card-title">Model call now</h2>
+            <button type="button" class="btn"
+                    hx-post="{% url 'dashboard:research_predict' selected %}"
+                    hx-target="#model-call" hx-swap="outerHTML"
+                    hx-indicator="#call-spin">
+              Run model <span id="call-spin" class="htmx-indicator text-zinc-500">…</span>
+            </button>
+          </div>
+          <div id="model-call">
+            <p class="text-sm text-zinc-500">Runs the live model on stored bars. It doesn't place an order.</p>
+          </div>
+        </section>
+
+        <!-- Position -->
+        <section class="card" aria-labelledby="pos-title">
+          <h2 id="pos-title" class="card-title mb-2">Your position</h2>
+          {% if position %}
+          <dl class="grid grid-cols-2 gap-3 text-sm">
+            <div><dt class="eyebrow">Shares</dt><dd class="font-mono">{{ position.qty|floatformat:"-4" }} @ {{ position.avg_entry_price|floatformat:2 }}</dd></div>
+            <div><dt class="eyebrow">Unrealised</dt>
+              <dd class="font-mono {% if position.unrealized_pnl >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+                {% if position.unrealized_pnl >= 0 %}+{% endif %}{{ position.unrealized_pnl|floatformat:2 }}
+                {% if position.pnl_pct is not None %}({% if position.pnl_pct >= 0 %}+{% endif %}{{ position.pnl_pct|floatformat:2 }}%){% endif %}
+              </dd></div>
+          </dl>
+          <a href="{% url 'dashboard:positions' %}" class="mt-3 inline-block text-xs text-indigo-400 hover:text-indigo-300">Manage in Portfolio</a>
+          {% else %}
+          <p class="text-sm text-zinc-500">No open position.</p>
+          {% endif %}
+        </section>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <!-- Recent signals -->
+      <section class="card" aria-labelledby="sig-title">
+        <h2 id="sig-title" class="card-title mb-2">Recent signals</h2>
+        {% if recent_signals %}
+        <ul class="divide-y divide-zinc-800 text-xs">
+          {% for sig in recent_signals %}
+          <li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+            <span class="w-24 shrink-0 font-mono text-zinc-500">{{ sig.created_at|date:"M j H:i" }}</span>
+            <span class="rounded px-1.5 py-0.5 font-semibold
+              {% if sig.direction == 'LONG' %}bg-emerald-400/10 text-emerald-400{% elif sig.direction == 'SHORT' %}bg-red-400/10 text-red-400{% else %}bg-zinc-800 text-zinc-400{% endif %}">{{ sig.direction }}</span>
+            <span class="font-mono text-zinc-300">{{ sig.confidence|floatformat:1 }}%</span>
+            <span class="ml-auto">
+              {% if sig.outcome == 'win' %}<span class="rounded bg-emerald-400/10 px-1.5 py-0.5 text-emerald-400">Win</span>
+              {% elif sig.outcome == 'loss' %}<span class="rounded bg-red-400/10 px-1.5 py-0.5 text-red-400">Loss</span>
+              {% elif sig.acted_on %}<span class="text-zinc-400">Open</span>
+              {% elif sig.blocked_reason %}<span class="text-zinc-500" title="{{ sig.blocked_reason }}">Blocked</span>
+              {% else %}<span class="text-zinc-600">Not traded</span>{% endif %}
+            </span>
+            {% if sig.entry_price and sig.exit_price %}
+            <span class="w-full pl-[6.75rem] font-mono text-zinc-500">{{ sig.entry_price|floatformat:2 }} → {{ sig.exit_price|floatformat:2 }}</span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        <a href="{% url 'dashboard:signals' %}?q={{ selected|urlencode }}" class="mt-2 inline-block text-xs text-indigo-400 hover:text-indigo-300">All {{ selected }} signals</a>
+        {% else %}
+        <p class="text-sm text-zinc-500">No signals for {{ selected }} yet.</p>
+        {% endif %}
+      </section>
+
+      <!-- News -->
+      <section class="card" aria-labelledby="tnews-title">
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <h2 id="tnews-title" class="card-title">News</h2>
+          <a href="{% url 'dashboard:news' %}?ticker={{ selected|urlencode }}" class="text-xs text-indigo-400 hover:text-indigo-300">More</a>
+        </div>
+        {% if news %}
+        <ul class="divide-y divide-zinc-800">
+          {% for article in news %}
+          {% with score=article.sentiment_score %}
+          <li class="grid grid-cols-[3.25rem_1fr] gap-3 py-2.5">
+            <span class="self-start rounded py-0.5 text-center font-mono text-[11px]
+              {% if score >= 0.3 %}bg-emerald-400/10 text-emerald-400{% elif score <= -0.3 %}bg-red-400/10 text-red-400{% else %}bg-zinc-800 text-zinc-400{% endif %}">{% if score >= 0 %}+{% endif %}{{ score|floatformat:2 }}</span>
+            <div class="min-w-0">
+              {% if article.url %}<a href="{{ article.url }}" target="_blank" rel="noopener noreferrer" class="text-sm leading-snug text-zinc-100 hover:text-indigo-300">{{ article.headline }}</a>
+              {% else %}<span class="text-sm leading-snug text-zinc-100">{{ article.headline }}</span>{% endif %}
+              <p class="mt-0.5 text-xs text-zinc-500">{{ article.published_at|timesince }} ago</p>
+            </div>
+          </li>
+          {% endwith %}
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-sm text-zinc-500">No recent news for {{ selected }}.</p>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+  {% else %}
+  <div class="card flex-1 py-16 text-center text-sm text-zinc-500">
+    No symbols yet. Add tickers to your watchlist in Settings or run
+    <code class="rounded bg-zinc-800 px-1">python manage.py populate_universe</code>.
+  </div>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  // Filter the symbol list as you type; Enter opens the typed ticker.
+  const input = document.getElementById('symbol-search');
+  const items = document.querySelectorAll('#symbol-list [data-sym]');
+  const count = document.getElementById('symbol-count');
+  if (input) input.addEventListener('input', () => {
+    const q = input.value.trim().toUpperCase();
+    let n = 0;
+    items.forEach(el => { const show = !q || el.dataset.sym.includes(q); el.hidden = !show; if (show) n++; });
+    if (count) count.textContent = n + ' symbol' + (n === 1 ? '' : 's');
+  });
+  const active = document.querySelector('#symbol-list [aria-current="page"]');
+  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+  const dataEl = document.getElementById('px-data');
+  if (!dataEl) return;
+  const data = JSON.parse(dataEl.textContent);
+  const box = document.getElementById('px-chart');
+  if (!data.candles.length) { box.remove(); document.getElementById('px-empty').classList.remove('hidden'); return; }
+
+  const chart = LightweightCharts.createChart(box, {
+    autoSize: true,
+    layout: { background: { color: 'transparent' }, textColor: '#71717a', fontSize: 11 },
+    grid: { vertLines: { visible: false }, horzLines: { color: '#27272a' } },
+    rightPriceScale: { borderVisible: false },
+    timeScale: { borderVisible: false },
+    crosshair: { vertLine: { color: '#52525b', labelBackgroundColor: '#27272a' }, horzLine: { color: '#52525b', labelBackgroundColor: '#27272a' } },
+  });
+  const candles = chart.addCandlestickSeries({
+    upColor: '#34d399', downColor: '#f87171', borderVisible: false,
+    wickUpColor: '#34d399', wickDownColor: '#f87171', priceLineVisible: false,
+  });
+  candles.setData(data.candles);
+  candles.setMarkers(data.markers.map(m => m.direction === 'LONG'
+    ? { time: m.time, position: 'belowBar', color: '#34d399', shape: 'arrowUp' }
+    : { time: m.time, position: 'aboveBar', color: '#f87171', shape: 'arrowDown' }));
+  const markerBy = new Map(data.markers.map(m => [m.time, m]));
+
+  const legend = document.getElementById('px-legend');
+  const byTime = new Map(data.candles.map(c => [c.time, c]));
+  const show = c => {
+    if (!c) { legend.textContent = ''; return; }
+    const m = markerBy.get(c.time);
+    legend.textContent = `${c.time}  O ${c.open.toFixed(2)}  H ${c.high.toFixed(2)}  L ${c.low.toFixed(2)}  C ${c.close.toFixed(2)}`
+      + (m ? `  · ${m.direction} ${m.confidence}%` : '');
+  };
+  show(data.candles[data.candles.length - 1]);
+  chart.subscribeCrosshairMove(p => {
+    if (!p || !p.time) { show(data.candles[data.candles.length - 1]); return; }
+    const t = typeof p.time === 'string' ? p.time : `${p.time.year}-${String(p.time.month).padStart(2, '0')}-${String(p.time.day).padStart(2, '0')}`;
+    show(byTime.get(t));
+  });
+
+  const lastTime = data.candles[data.candles.length - 1].time;
+  function setRange(r) {
+    if (r === 'All') { chart.timeScale().fitContent(); return; }
+    const from = new Date(lastTime + 'T00:00:00');
+    if (r === '1M') from.setMonth(from.getMonth() - 1);
+    if (r === '6M') from.setMonth(from.getMonth() - 6);
+    if (r === '1Y') from.setFullYear(from.getFullYear() - 1);
+    const start = from.toISOString().slice(0, 10);
+    chart.timeScale().setVisibleRange({ from: start < data.candles[0].time ? data.candles[0].time : start, to: lastTime });
+  }
+  document.querySelectorAll('#px-range [data-range]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#px-range [data-range]').forEach(x => x.setAttribute('aria-pressed', x === b));
+    setRange(b.dataset.range);
+  }));
+  setRange('1Y');
+})();
+</script>
+{% endblock %}

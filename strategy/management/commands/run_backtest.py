@@ -18,7 +18,7 @@ from pybroker import FeeMode, Strategy, YFinance
 from pybroker.config import StrategyConfig as PBConfig
 
 from strategy.agent import LABEL_THRESHOLD, SIGNAL_THRESHOLD
-from strategy.benchmark import buy_and_hold_equity, perf_stats
+from strategy.benchmark import buy_and_hold_equity, equity_curve_points, perf_stats
 from strategy.indicators import FEATURE_COLS, add_indicators
 from strategy.risk import get_active_config
 
@@ -208,6 +208,7 @@ class Command(BaseCommand):
             activity=activity,
             comparison=comparison,
             costs={'cost_pct_per_fill': cost_pct},
+            equity_curve=equity_curve_points(equity),
         )
 
     # ------------------------------------------------------------------
@@ -254,7 +255,7 @@ class Command(BaseCommand):
 
     def _save_backtest_run(
         self, symbols, start, end, windows, cash, final_equity,
-        total_return, metrics, activity, comparison, costs,
+        total_return, metrics, activity, comparison, costs, equity_curve=None,
     ):
         from strategy.agent import _get_latest_model_path
         from strategy.models import BacktestRun
@@ -283,6 +284,7 @@ class Command(BaseCommand):
             metrics_json={
                 'pybroker': metrics, 'activity': activity,
                 'comparison': comparison, 'costs': costs,
+                'equity_curve': equity_curve or [],
             },
             model_version=model_version,
         )

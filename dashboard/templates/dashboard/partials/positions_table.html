@@ -38,7 +38,7 @@
     <tbody class="divide-y divide-zinc-800 font-mono">
       {% for pos in positions %}
       <tr class="bg-zinc-950 transition-colors hover:bg-zinc-900">
-        <td class="px-4 py-2.5 font-semibold text-white"><a href="{% url 'dashboard:market' %}?symbol={{ pos.symbol }}" class="hover:text-indigo-300">{{ pos.symbol }}</a></td>
+        <td class="px-4 py-2.5 font-semibold text-white"><a href="{% url 'dashboard:research_symbol' pos.symbol %}" class="hover:text-indigo-300">{{ pos.symbol }}</a></td>
         <td class="px-4 py-2.5 text-right text-zinc-300">{{ pos.qty|floatformat:"-4" }}</td>
         <td class="px-4 py-2.5 text-right text-zinc-300">{{ pos.avg_entry_price|floatformat:2 }}</td>
         <td class="px-4 py-2.5 text-right text-zinc-300">{{ pos.current_price|floatformat:2 }}</td>

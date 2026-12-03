@@ -20,7 +20,7 @@ from pybroker import FeeMode, Strategy
 from pybroker.config import StrategyConfig as PBConfig
 
 from market.models import Bar
-from strategy.benchmark import buy_and_hold_equity, perf_stats
+from strategy.benchmark import buy_and_hold_equity, equity_curve_points, perf_stats
 from strategy.sma import DEATH_CROSS, DEFAULT_FAST, DEFAULT_SLOW, GOLDEN_CROSS, add_crossover_columns
 
 pybroker.disable_logging()
@@ -140,6 +140,7 @@ class Command(BaseCommand):
         self._print(comparison, activity, cost_pct)
 
         if not options['no_save']:
+            activity['equity_curve'] = equity_curve_points(equity)
             self._save(traded, start, end, cash, final_equity, comparison, activity,
                        result.metrics_df, fast, slow, cost_pct)
 
@@ -178,9 +179,10 @@ class Command(BaseCommand):
                 'strategy': 'sma_crossover',
                 'params': {'fast': fast, 'slow': slow},
                 'pybroker': _metrics_dict(metrics_df),
-                'activity': activity,
+                'activity': {k: v for k, v in activity.items() if k != 'equity_curve'},
                 'comparison': comparison,
                 'costs': {'cost_pct_per_fill': cost_pct},
+                'equity_curve': activity.get('equity_curve', []),
                 'data_source': 'market.Bar (1D)',
             },
             model_version=f'sma_{fast}_{slow}',
