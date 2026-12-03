@@ -48,7 +48,10 @@
   .ic-ok { @apply bg-emerald-400/10 text-emerald-400; }
   .ic-warn { @apply bg-amber-400/10 text-amber-300; }
   .ic-bad { @apply bg-red-400/10 text-red-400; }
-  .tab { @apply -mb-px whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-zinc-400 hover:text-white; }
+  /* Tab strip: the bottom rule is an inset shadow so tabs can sit on it
+     without overflowing (a -1px margin made overflow-x-auto scroll vertically). */
+  .tabs { @apply flex gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_theme(colors.zinc.800)]; }
+  .tab { @apply whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-zinc-400 hover:text-white; }
   .tab[aria-current="page"] { @apply border-indigo-400 font-medium text-white; }
   .input {
     @apply rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-indigo-500;
