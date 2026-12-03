@@ -177,3 +177,94 @@ class RiskEngineTests(TestCase):
         for i in range(5):
             Order.objects.create(symbol=f'S{i}', side=Order.BUY, qty=1)
         self.assertVetoed(self.signal(), 'Max open positions reached: 5/5')
+
+
+# ---------------------------------------------------------------------------
+# SMA crossover
+# ---------------------------------------------------------------------------
+
+from io import StringIO  # noqa: E402
+
+from django.core.management import CommandError, call_command  # noqa: E402
+
+from market.models import Bar, Symbol  # noqa: E402
+from strategy.models import BacktestRun  # noqa: E402
+from strategy.sma import DEATH_CROSS, GOLDEN_CROSS, sma_crossover  # noqa: E402
+
+
+def v_shape(n_down=40, n_up=40, n_down2=40):
+    """Prices fall, rise, fall: one golden cross then one death cross."""
+    prices = np.concatenate([
+        np.linspace(100, 60, n_down),
+        np.linspace(60, 140, n_up),
+        np.linspace(140, 70, n_down2),
+    ])
+    return pd.Series(prices, index=pd.bdate_range('2023-01-02', periods=len(prices)))
+
+
+class SmaCrossoverTests(SimpleTestCase):
+    def test_one_golden_then_one_death_cross(self):
+        out = sma_crossover(v_shape(), fast=5, slow=20)
+        golden = out.index[out['cross'] == GOLDEN_CROSS]
+        death = out.index[out['cross'] == DEATH_CROSS]
+        self.assertEqual(len(golden), 1)
+        self.assertEqual(len(death), 1)
+        self.assertLess(golden[0], death[0])
+
+    def test_cross_bar_matches_sma_flip(self):
+        out = sma_crossover(v_shape(), fast=5, slow=20)
+        i = out.index.get_loc(out.index[out['cross'] == GOLDEN_CROSS][0])
+        self.assertGreater(out['sma_fast'].iloc[i], out['sma_slow'].iloc[i])
+        self.assertLessEqual(out['sma_fast'].iloc[i - 1], out['sma_slow'].iloc[i - 1])
+
+    def test_sma_values_match_rolling_mean(self):
+        close = v_shape()
+        out = sma_crossover(close, fast=5, slow=20)
+        pd.testing.assert_series_equal(
+            out['sma_slow'], close.rolling(20).mean(), check_names=False,
+        )
+
+    def test_no_cross_during_warmup_or_on_short_series(self):
+        out = sma_crossover(v_shape(), fast=5, slow=20)
+        self.assertTrue((out['cross'].iloc[:20] == 0).all())
+        short = sma_crossover(v_shape().iloc[:15], fast=5, slow=20)
+        self.assertTrue((short['cross'] == 0).all())
+
+    def test_signal_uses_only_past_data(self):
+        close = v_shape()
+        full = sma_crossover(close, fast=5, slow=20)['cross']
+        for cut in (50, 70, 100):
+            partial = sma_crossover(close.iloc[:cut], fast=5, slow=20)['cross']
+            pd.testing.assert_series_equal(partial, full.iloc[:cut])
+
+    def test_rejects_fast_not_shorter_than_slow(self):
+        with self.assertRaises(ValueError):
+            sma_crossover(v_shape(), fast=20, slow=20)
+
+
+class SmaBacktestCommandTests(TestCase):
+    def _store(self, ticker, close):
+        sym = Symbol.objects.create(ticker=ticker)
+        Bar.objects.bulk_create([
+            Bar(symbol=sym, timestamp=pd.Timestamp(ts, tz='UTC'), open=c, high=c * 1.01,
+                low=c * 0.99, close=c, volume=1_000_000, timeframe=Bar.TIMEFRAME_1D)
+            for ts, c in close.items()
+        ])
+
+    def test_backtest_trades_crossovers_from_stored_bars(self):
+        self._store('AAA', v_shape())
+        out = StringIO()
+        call_command('run_sma_backtest', symbols=['AAA'], fast=5, slow=20,
+                     cost_pct=0, stdout=out)
+        run = BacktestRun.objects.get()
+        self.assertEqual(run.model_version, 'sma_5_20')
+        self.assertEqual(run.symbols, ['AAA'])
+        # One buy on the golden cross, one sell on the death cross.
+        self.assertEqual(run.total_trades, 2)
+        # Bought in the uptrend, sold before the full drop: made money.
+        self.assertGreater(run.total_return_pct, 0)
+        self.assertIn('SMA crossover results', out.getvalue())
+
+    def test_no_stored_bars_errors(self):
+        with self.assertRaises(CommandError):
+            call_command('run_sma_backtest', symbols=['NOPE'], stdout=StringIO())
