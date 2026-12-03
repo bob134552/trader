@@ -1,8 +1,8 @@
 {
-  "val_loss": 0.9995578211211169,
-  "trained_at": "2026-04-21T15:31:43.869265",
-  "num_rounds": 1500,
-  "num_bars": 1712667,
+  "val_loss": 1.012376851652174,
+  "trained_at": "2026-09-03T14:16:58.616495",
+  "num_rounds": 357,
+  "num_bars": 43716,
   "feature_cols": [
     "MACD_12_26_9",
     "MACDh_12_26_9",

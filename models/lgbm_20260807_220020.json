@@ -1,8 +1,8 @@
 {
-  "val_loss": 0.9992394813492377,
-  "trained_at": "2026-04-20T00:01:24.394415",
-  "num_rounds": 1500,
-  "num_bars": 1714799,
+  "val_loss": 1.008587759579195,
+  "trained_at": "2026-08-07T22:00:20.474083",
+  "num_rounds": 306,
+  "num_bars": 43641,
   "feature_cols": [
     "MACD_12_26_9",
     "MACDh_12_26_9",
@@ -21,6 +21,9 @@
     "day_of_week",
     "return_1d_vol_adj",
     "rsi_extreme",
-    "spy_relative"
+    "spy_relative",
+    "hourly_return_3",
+    "hourly_rsi",
+    "hourly_volume_ratio"
   ]
 }
