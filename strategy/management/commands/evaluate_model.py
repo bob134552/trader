@@ -52,6 +52,11 @@ class Command(BaseCommand):
         parser.add_argument('--variants', nargs='+', default=list(ev.VARIANTS))
         parser.add_argument('--cost-pct', type=float, default=0.10)
         parser.add_argument('--max-position-pct', type=float, default=10.0)
+        parser.add_argument('--holdout-start', default='2025-01-01',
+                            help='Dates from here on are kept out of the folds and scored once at the end '
+                                 '("none" to disable)')
+        parser.add_argument('--exclude', nargs='*', default=[],
+                            help='Symbols to drop, e.g. NVDA, to check one name is not carrying the result')
 
     def handle(self, *args, **o):
         cache = Path(settings.BASE_DIR) / 'data_cache'
@@ -64,7 +69,7 @@ class Command(BaseCommand):
             self.stderr.write('SPY download failed. Aborting.')
             return
         bars = {}
-        for s in o['symbols']:
+        for s in [x for x in o['symbols'] if x not in o['exclude']]:
             df = _download(s, start, end, cache)
             if df.empty:
                 self.stdout.write(self.style.WARNING(f'  {s}: no data, skipped'))
@@ -83,37 +88,75 @@ class Command(BaseCommand):
         ))
 
         report = {'args': {k: v for k, v in o.items() if k in (
-            'symbols', 'start', 'end', 'folds', 'embargo', 'variants', 'cost_pct', 'max_position_pct')},
+            'symbols', 'start', 'end', 'folds', 'embargo', 'variants', 'cost_pct', 'max_position_pct',
+            'holdout_start', 'exclude')},
             'row_order_split': split, 'variants': {}}
 
+        holdout = None if str(o['holdout_start']).lower() == 'none' else o['holdout_start']
         for name in o['variants']:
+            cfg = ev.VARIANTS[name]
+            full = cfg.get('full_invest', False)
             self.stdout.write(self.style.SUCCESS(f'\n=== {name} ==='))
-            res = ev.evaluate_variant(panel, name, n_folds=o['folds'], embargo=o['embargo'])
+            res = ev.evaluate_variant(panel, name, n_folds=o['folds'], embargo=o['embargo'],
+                                      holdout_start=holdout)
             summ = ev.summarize(res['folds'])
-            preds = res['predictions']
-            eq = ev.simulate_long_only(preds, cost_pct=o['cost_pct'],
-                                       max_position_pct=o['max_position_pct'])
+            eq = ev.simulate_long_only(res['predictions'], cost_pct=o['cost_pct'],
+                                       max_position_pct=o['max_position_pct'], full_invest=full)
             portfolio = {'strategy': ev.perf_stats(eq), **ev.benchmarks(closes, eq.index)}
+            ew = ev.equal_weight_daily(closes, eq.index)
+            alpha = ev.alpha_regression(eq, pd.DataFrame({'SPY': closes['SPY'], 'EW': ew}))
 
-            self.stdout.write(f'{"fold":<5}{"test dates":<25}{"skill%":>8}{"AUC":>7}'
-                              f'{"cov%":>7}{"hit%":>7}{"base%":>7}{"bps":>7}')
+            # Per fold: did the strategy beat equal-weight buy-and-hold?
+            for f in res['folds']:
+                d = eq.loc[f['test_start']:f['test_end']].index
+                f['cagr_pct'] = ev.perf_stats(eq.loc[d])['cagr_pct']
+                f['ew_bh_cagr_pct'] = ev.benchmarks(closes, d)['symbols_buy_hold']['cagr_pct']
+            beat_ew = sum(f['cagr_pct'] > f['ew_bh_cagr_pct'] for f in res['folds'])
+
+            self.stdout.write(f'{"fold":<5}{"test dates":<25}{"skill%":>8}{"AUC":>7}{"IC":>7}'
+                              f'{"cov%":>7}{"hit%":>7}{"base%":>7}{"bps":>7}{"CAGR":>8}{"EW":>8}')
             for f in res['folds']:
                 self.stdout.write(
                     f'{f["fold"]:<5}{f["test_start"] + ".." + f["test_end"]:<25}'
-                    f'{f["skill_pct"]:>8.2f}{f["auc_up_edge"]:>7.3f}{f["long_coverage_pct"]:>7.1f}'
-                    f'{f["long_hit_rate_pct"]:>7.1f}{f["base_up_rate_pct"]:>7.1f}{f["long_mean_bps"]:>7.1f}')
+                    f'{f["skill_pct"]:>8.2f}{f["auc_up_edge"]:>7.3f}{f.get("ic_mean", float("nan")):>7.3f}'
+                    f'{f["long_coverage_pct"]:>7.1f}{f["long_hit_rate_pct"]:>7.1f}{f["base_up_rate_pct"]:>7.1f}'
+                    f'{f["long_mean_bps"]:>7.1f}{f["cagr_pct"]:>8.1f}{f["ew_bh_cagr_pct"]:>8.1f}')
+            ic_line = ''
+            if 'ic_mean' in res['folds'][0]:
+                ics = [f['ic_mean'] for f in res['folds']]
+                ts = [f['ic_t'] for f in res['folds']]
+                pooled_t = sum(ts) / len(ts) ** 0.5  # Stouffer: folds are disjoint
+                summ['ic_t_pooled'] = pooled_t
+                ic_line = (f', rank IC {sum(ics) / len(ics):.4f}, pooled t {pooled_t:.2f} '
+                           f'(fold t {", ".join(f"{t:.1f}" for t in ts)})')
             self.stdout.write(
-                f'Pooled: skill {summ["skill_pct"]:+.2f}% vs prior '
-                f'({summ["folds_beating_prior"]}/{summ["n_folds"]} folds beat it), '
-                f'AUC {summ["auc_up_edge"]:.3f}, LONG hit {summ["long_hit_rate_pct"]:.1f}% '
-                f'vs base {summ["base_up_rate_pct"]:.1f}%')
+                f'Pooled: skill {summ["skill_pct"]:+.2f}% vs prior, AUC {summ["auc_up_edge"]:.3f}'
+                f'{ic_line}, LONG hit {summ["long_hit_rate_pct"]:.1f}% vs base {summ["base_up_rate_pct"]:.1f}%')
             for k, st in portfolio.items():
                 self.stdout.write(f'  {k:<18} CAGR {st["cagr_pct"]:>6.2f}%  Sharpe {st["sharpe"]:>5.2f}  '
                                   f'MaxDD {st["max_drawdown_pct"]:>7.2f}%')
             gap = portfolio['strategy']['cagr_pct'] - portfolio['spy_buy_hold']['cagr_pct']
-            self.stdout.write(f'  CAGR vs SPY: {gap:+.2f} pts/yr')
-            report['variants'][name] = {'summary': summ, 'folds': res['folds'],
-                                        'portfolio': portfolio, 'cagr_vs_spy': gap}
+            self.stdout.write(f'  CAGR vs SPY: {gap:+.2f} pts/yr; beat EW buy-hold in {beat_ew}/{len(res["folds"])} folds')
+            if alpha:
+                self.stdout.write(f'  Alpha vs SPY+EW: {alpha["alpha_ann_pct"]:+.2f}%/yr (t {alpha["alpha_t"]:.2f}), '
+                                  f'beta SPY {alpha["beta_SPY"]:.2f}, beta EW {alpha["beta_EW"]:.2f}')
+
+            entry = {'summary': summ, 'folds': res['folds'], 'portfolio': portfolio,
+                     'cagr_vs_spy': gap, 'beat_ew_folds': beat_ew, 'alpha': alpha}
+            if holdout:
+                h = ev.evaluate_holdout(panel, name, holdout, embargo=o['embargo'])
+                if h:
+                    heq = ev.simulate_long_only(h['predictions'], cost_pct=o['cost_pct'],
+                                                max_position_pct=o['max_position_pct'], full_invest=full)
+                    hp = {'strategy': ev.perf_stats(heq), **ev.benchmarks(closes, heq.index)}
+                    hrow = h['row']
+                    self.stdout.write(self.style.WARNING(
+                        f'  HOLDOUT {hrow["test_start"]}..{hrow["test_end"]}: AUC {hrow["auc_up_edge"]:.3f}'
+                        + (f', IC {hrow["ic_mean"]:.4f} (t {hrow["ic_t"]:.1f})' if 'ic_mean' in hrow else '')
+                        + f', CAGR {hp["strategy"]["cagr_pct"]:.1f}% vs SPY {hp["spy_buy_hold"]["cagr_pct"]:.1f}%'
+                        f' vs EW {hp["symbols_buy_hold"]["cagr_pct"]:.1f}%'))
+                    entry['holdout'] = {'row': hrow, 'portfolio': hp}
+            report['variants'][name] = entry
 
         out_dir = Path(settings.BASE_DIR) / 'reports'
         out_dir.mkdir(exist_ok=True)

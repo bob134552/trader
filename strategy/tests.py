@@ -346,3 +346,25 @@ class EvaluationTests(SimpleTestCase):
             res = ev.evaluate_variant(panel, name, n_folds=3)
             self.assertEqual(len(res['folds']), 3)
             self.assertFalse(res['predictions'].empty)
+
+    def test_v3_rank_ic_and_alpha(self):
+        from strategy import evaluation as ev
+        dates = pd.bdate_range('2024-01-01', periods=40)
+        rows = [{'date': d, 'symbol': s, 'score': i, 'fwd_excess': i * 0.01}
+                for d in dates for i, s in enumerate('ABCDE')]
+        ic = ev.daily_rank_ic(pd.DataFrame(rows))
+        self.assertAlmostEqual(ic['ic_mean'], 1.0)
+        idx = pd.bdate_range('2024-01-01', periods=300)
+        rng = np.random.default_rng(1)
+        spy = pd.Series(100 * np.cumprod(1 + rng.normal(0, 0.01, 300)), index=idx)
+        strat = pd.Series(100 * np.cumprod(1 + spy.pct_change().fillna(0) + 0.001), index=idx)
+        a = ev.alpha_regression(strat, pd.DataFrame({'SPY': spy}))
+        self.assertAlmostEqual(a['beta_SPY'], 1.0, places=2)
+        self.assertGreater(a['alpha_ann_pct'], 20)
+
+    def test_v3_labels_are_quintiles(self):
+        from strategy import evaluation as ev
+        panel = self._panel(400)
+        lab = panel['label_xs'].dropna()
+        self.assertTrue(set(lab.unique()) <= {0, 1, 2, 3, 4})
+        self.assertTrue(set(ev.V3_FEATURES) <= set(panel.columns))

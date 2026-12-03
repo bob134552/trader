@@ -58,6 +58,19 @@ V2_FEATURES = [
     'xs_rank_return_5d', 'xs_rank_return_20d', 'xs_rank_vol_20',
 ]
 
+XS_HORIZON = 10           # v3 label: 10-day forward return minus SPY's
+XS_TOP_FRAC = 0.20        # v3: hold the top 20% of the universe each day
+V3_BASE_FEATURES = [f for f in V2_FEATURES
+                    if not f.startswith(('spy_', 'xs_rank_'))] + [
+    'mom_12_1', 'rev_1m', 'resid_vol_60', 'dist_52w_high']
+V3_FEATURES = [f'r_{f}' for f in V3_BASE_FEATURES] + ['spy_return_5d', 'spy_return_20d', 'spy_vol_20']
+V3_PARAMS = {
+    'objective': 'lambdarank', 'metric': 'ndcg', 'ndcg_eval_at': [5],
+    'num_leaves': 15, 'learning_rate': 0.03, 'feature_fraction': 0.7,
+    'bagging_fraction': 0.7, 'bagging_freq': 1, 'min_child_samples': 200,
+    'lambda_l2': 10.0, 'verbose': -1, 'seed': 7,
+}
+
 VARIANTS = {
     'v1': {'features': FEATURE_COLS, 'label': 'fixed', 'params': V1_PARAMS,
            'signal': 'v1_threshold'},
@@ -65,6 +78,8 @@ VARIANTS = {
                     'signal': 'v1_threshold'},
     'v2': {'features': V2_FEATURES, 'label': 'vol', 'params': V2_PARAMS,
            'signal': 'edge_quantile'},
+    'v3_xs': {'features': V3_FEATURES, 'label': 'xs', 'params': V3_PARAMS,
+              'signal': 'top_frac', 'full_invest': True},
 }
 
 VOL_LABEL_K = 0.5          # |next return| must exceed 0.5 daily sigmas
@@ -104,6 +119,14 @@ def build_panel(bars: dict[str, pd.DataFrame], spy: pd.DataFrame) -> pd.DataFram
         df['vol_20'] = df['return_1d'].rolling(20).std()
         df = df.join(regime, how='left')
         df['next_return'] = close.shift(-1) / close - 1
+        # v3: slower, documented anomalies.
+        df['mom_12_1'] = close.shift(21) / close.shift(252) - 1
+        df['rev_1m'] = df['return_20d']
+        excess = df['return_1d'] - spy_ret.reindex(df.index)
+        df['resid_vol_60'] = excess.rolling(60).std()
+        df['dist_52w_high'] = close / close.rolling(252).max() - 1
+        spy_fwd = spy['close'].shift(-XS_HORIZON) / spy['close'] - 1
+        df['fwd_excess'] = (close.shift(-XS_HORIZON) / close - 1) - spy_fwd.reindex(df.index)
         df['symbol'] = sym
         frames.append(df)
 
@@ -113,6 +136,13 @@ def build_panel(bars: dict[str, pd.DataFrame], spy: pd.DataFrame) -> pd.DataFram
 
     for col in ('return_5d', 'return_20d', 'vol_20'):
         panel[f'xs_rank_{col}'] = panel.groupby('date')[col].rank(pct=True)
+    # v3: every feature ranked within its date, so values compare across
+    # stocks and regimes. Regime columns are equal within a date; keep raw.
+    for col in V3_BASE_FEATURES:
+        panel[f'r_{col}'] = panel.groupby('date')[col].rank(pct=True)
+    # Relevance grade 0..4 = quintile of forward excess return that day.
+    pct = panel.groupby('date')['fwd_excess'].rank(pct=True)
+    panel['label_xs'] = np.where(pct.isna(), np.nan, np.minimum((pct * 5).fillna(0) // 1, 4))
 
     panel['label_fixed'] = make_labels_fixed(panel['next_return'])
     panel['label_vol'] = make_labels_vol(panel['next_return'], panel['vol_20'])
@@ -214,6 +244,39 @@ def _fit(train: pd.DataFrame, features, label_col, params, max_rounds=1000):
     return model, inner_va
 
 
+def _fit_rank(train: pd.DataFrame, features, params, embargo: int, max_rounds=1000):
+    """Lambdarank grouped by date, early-stopped on the last 15% of dates."""
+    train = train.sort_values(['date', 'symbol'])
+    dates = np.array(sorted(train['date'].unique()))
+    cut = int(len(dates) * 0.85)
+    inner_tr = train[train['date'] < dates[max(0, cut - embargo)]]
+    inner_va = train[train['date'] >= dates[cut]]
+
+    def ds(d, ref=None):
+        return lgb.Dataset(d[features].to_numpy(np.float32), d['label_xs'].astype(int),
+                           group=d.groupby('date', sort=True).size().to_numpy(), reference=ref)
+    dtr = ds(inner_tr)
+    model = lgb.train(params, dtr, num_boost_round=max_rounds, valid_sets=[ds(inner_va, dtr)],
+                      callbacks=[lgb.early_stopping(50, verbose=False)])
+    return model
+
+
+def daily_rank_ic(df: pd.DataFrame, score_col='score', target_col='fwd_excess',
+                  horizon: int = XS_HORIZON) -> dict:
+    """
+    Spearman correlation of score vs forward excess return, per date. The
+    t-stat uses every `horizon`-th date only, because overlapping forward
+    windows would inflate it.
+    """
+    ic = df.dropna(subset=[target_col]).groupby('date').apply(
+        lambda g: g[score_col].rank().corr(g[target_col].rank()) if len(g) > 2 else np.nan,
+        include_groups=False).dropna()
+    sparse = ic.iloc[::horizon]
+    t = sparse.mean() / sparse.std() * np.sqrt(len(sparse)) if len(sparse) > 2 and sparse.std() > 0 else float('nan')
+    return {'ic_mean': float(ic.mean()) if len(ic) else float('nan'), 'ic_t': float(t),
+            'ic_days': int(len(ic))}
+
+
 def _signals(probs: np.ndarray, rule: str, edge_cut: float | None) -> np.ndarray:
     """+1 LONG, -1 SHORT, 0 HOLD, per row."""
     p_short, p_long = probs[:, SHORT], probs[:, LONG]
@@ -229,15 +292,81 @@ def _signals(probs: np.ndarray, rule: str, edge_cut: float | None) -> np.ndarray
     return out
 
 
-def evaluate_variant(panel: pd.DataFrame, name: str, n_folds=5, embargo=5) -> dict:
+def _score_rank(train, test, features, params, embargo, te_dates):
+    model = _fit_rank(train, features, params, embargo)
+    test = test.assign(score=model.predict(test[features].to_numpy(np.float32)))
+    cut = test.groupby('date')['score'].rank(pct=True, ascending=False)
+    sig = np.where(cut <= XS_TOP_FRAC, 1, 0)
+    nr = test['next_return'].to_numpy()
+    longs = sig == 1
+    up = (test['fwd_excess'] > 0).to_numpy()
+    fwd = test['fwd_excess'].to_numpy()
+    row = {
+        'test_start': str(pd.Timestamp(te_dates[0]).date()),
+        'test_end': str(pd.Timestamp(te_dates[-1]).date()),
+        'n_test': int(len(test)),
+        'rounds': int(model.best_iteration or model.num_trees()),
+        'skill_pct': float('nan'),
+        'auc_up_edge': auc(up, test['score'].to_numpy()),
+        'long_coverage_pct': float(longs.mean() * 100),
+        'long_hit_rate_pct': float(up[longs].mean() * 100) if longs.any() else float('nan'),
+        'base_up_rate_pct': float(up.mean() * 100),
+        'long_mean_bps': float(np.nanmean(fwd[longs]) * 1e4) if longs.any() else float('nan'),
+        'base_mean_bps': float(np.nanmean(fwd) * 1e4),
+        **daily_rank_ic(test),
+    }
+    pred = test[['date', 'symbol', 'next_return']].assign(signal=sig)
+    return row, pred
+
+
+def evaluate_holdout(panel: pd.DataFrame, name: str, holdout_start: str, embargo=5) -> dict:
+    """Train once on everything before holdout_start (purged), score after it."""
     cfg = VARIANTS[name]
     features, label_col = list(cfg['features']), f'label_{cfg["label"]}'
     data = panel.dropna(subset=features + [label_col]).copy()
+    if cfg['label'] == 'xs':
+        embargo = max(embargo, XS_HORIZON)
+    uniq = np.array(sorted(data['date'].unique()))
+    h = int(np.searchsorted(uniq, np.datetime64(pd.Timestamp(holdout_start))))
+    tr_dates, te_dates = uniq[:max(0, h - embargo)], uniq[h:]
+    train, test = data[data['date'].isin(tr_dates)], data[data['date'].isin(te_dates)]
+    if len(test) == 0:
+        return {}
+    if cfg['label'] == 'xs':
+        row, pred = _score_rank(train, test, features, cfg['params'], embargo, te_dates)
+    else:
+        model, _ = _fit(train, features, label_col, cfg['params'])
+        probs = model.predict(test[features].to_numpy(np.float32))
+        sig = _signals(probs, 'v1_threshold' if cfg['signal'] == 'v1_threshold' else 'edge_quantile',
+                       float(np.quantile(np.abs(probs[:, LONG] - probs[:, SHORT]), EDGE_QUANTILE)))
+        up = test['next_return'].to_numpy() > 0
+        row = {'test_start': str(pd.Timestamp(te_dates[0]).date()),
+               'test_end': str(pd.Timestamp(te_dates[-1]).date()),
+               'auc_up_edge': auc(up, probs[:, LONG] - probs[:, SHORT])}
+        pred = test[['date', 'symbol', 'next_return']].assign(signal=sig)
+    return {'row': row, 'predictions': pred}
+
+
+def evaluate_variant(panel: pd.DataFrame, name: str, n_folds=5, embargo=5,
+                     holdout_start: str | None = None) -> dict:
+    cfg = VARIANTS[name]
+    features, label_col = list(cfg['features']), f'label_{cfg["label"]}'
+    data = panel.dropna(subset=features + [label_col]).copy()
+
+    if cfg['label'] == 'xs':
+        embargo = max(embargo, XS_HORIZON)  # label looks 10 days ahead
+    if holdout_start is not None:
+        data = data[data['date'] < pd.Timestamp(holdout_start)]
 
     fold_rows, preds = [], []
     for k, (tr_dates, te_dates) in enumerate(purged_walk_forward(data['date'], n_folds, embargo=embargo)):
         train = data[data['date'].isin(tr_dates)]
         test = data[data['date'].isin(te_dates)]
+        if cfg['label'] == 'xs':
+            row, pred = _score_rank(train, test, features, cfg['params'], embargo, te_dates)
+            fold_rows.append({'fold': k, **row})
+            preds.append(pred)
+            continue
         model, inner_va = _fit(train, features, label_col, cfg['params'])
 
         edge_cut = None
@@ -282,7 +411,8 @@ def evaluate_variant(panel: pd.DataFrame, name: str, n_folds=5, embargo=5) -> di
 # ---------------------------------------------------------------------------
 
 def simulate_long_only(preds: pd.DataFrame, cash: float = 100_000.0, max_position_pct: float = 10.0,
-                       cost_pct: float = 0.10, hold_until_short: bool = True) -> pd.Series:
+                       cost_pct: float = 0.10, hold_until_short: bool = True,
+                       full_invest: bool = False) -> pd.Series:
     """
     Signals at close t are held over t -> t+1 (next_return). Each position is
     max_position_pct of equity, capped so the book never exceeds 100%. With
@@ -298,7 +428,8 @@ def simulate_long_only(preds: pd.DataFrame, cash: float = 100_000.0, max_positio
     else:
         held = (sig == 1).astype(float)
     n = held.sum(axis=1)
-    per = np.minimum(max_position_pct / 100, 1 / n.replace(0, np.nan)).fillna(0)
+    cap = 1.0 if full_invest else max_position_pct / 100
+    per = np.minimum(cap, 1 / n.replace(0, np.nan)).fillna(0)
     weights = held.mul(per, axis=0)
     turnover = weights.diff().abs().sum(axis=1)
     turnover.iloc[0] = weights.iloc[0].abs().sum()
@@ -317,12 +448,42 @@ def benchmarks(closes: pd.DataFrame, dates, cash: float = 100_000.0) -> dict:
     }
 
 
+def alpha_regression(strategy_eq: pd.Series, bench: pd.DataFrame) -> dict:
+    """
+    OLS of daily strategy returns on daily benchmark returns (columns of
+    `bench`, e.g. SPY and the equal-weight universe). Returns annualised alpha
+    in % and its t-stat, plus the betas.
+    """
+    y = strategy_eq.pct_change()
+    X = bench.reindex(strategy_eq.index).pct_change()
+    d = pd.concat([y.rename('y'), X], axis=1).dropna()
+    if len(d) < 30:
+        return {}
+    A = np.column_stack([np.ones(len(d)), d[X.columns].to_numpy()])
+    coef, *_ = np.linalg.lstsq(A, d['y'].to_numpy(), rcond=None)
+    resid = d['y'].to_numpy() - A @ coef
+    sigma2 = resid @ resid / (len(d) - A.shape[1])
+    se = np.sqrt(np.diag(sigma2 * np.linalg.inv(A.T @ A)))
+    return {'alpha_ann_pct': float(coef[0] * 252 * 100), 'alpha_t': float(coef[0] / se[0]),
+            **{f'beta_{c}': float(b) for c, b in zip(X.columns, coef[1:])}}
+
+
+def equal_weight_daily(closes: pd.DataFrame, dates) -> pd.Series:
+    """Daily-rebalanced equal-weight index of the non-SPY columns."""
+    px = closes.reindex(pd.DatetimeIndex(dates)).ffill()
+    rets = px[[c for c in px.columns if c != 'SPY']].pct_change().mean(axis=1).fillna(0)
+    return (1 + rets).cumprod()
+
+
 def summarize(folds: list[dict]) -> dict:
     df = pd.DataFrame(folds)
     w = df['n_test']
-    return {
-        'skill_pct': float(np.average(df['skill_pct'], weights=w)),
-        'folds_beating_prior': int((df['skill_pct'] > 0).sum()),
+    skill = df['skill_pct'] if 'skill_pct' in df else pd.Series(np.nan, index=df.index)
+    has_skill = skill.notna().all()
+    out = {'ic_mean': float(df['ic_mean'].mean()) if 'ic_mean' in df else float('nan')}
+    return out | {
+        'skill_pct': float(np.average(skill, weights=w)) if has_skill else float('nan'),
+        'folds_beating_prior': int((skill > 0).sum()),
         'n_folds': int(len(df)),
         'auc_up_edge': float(np.average(df['auc_up_edge'], weights=w)),
         'long_hit_rate_pct': float(np.nanmean(df['long_hit_rate_pct'])),
