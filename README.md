@@ -394,7 +394,7 @@ trader/
     forms.py                  ← StrategyConfigForm with watchlist text conversion
     urls.py
     templates/dashboard/
-      base.html               ← dark zinc layout, nav, HTMX + Tailwind CDN
+      base.html               ← sidebar + top bar (PAPER badge, strategy state, Halt trading)
       home.html               ← equity curve, P&L chart, model info card, portfolio stats
       positions.html          ← open positions with close button
       orders.html             ← order history, filterable by status
@@ -408,6 +408,11 @@ trader/
         portfolio_stats.html  ← HTMX stat cards (equity, cash, buying power, P&L, win rate)
         equity_chart.html     ← TradingView lightweight-charts area chart
         positions_table.html  ← HTMX-refreshable positions table
+    context_processors.py     ← strategy state + last sync time for the top bar
+    static/dashboard/
+      css/app.css             ← compiled Tailwind (committed, see below)
+      vendor/                 ← htmx 2.0.4, lightweight-charts 4.2.3 (pinned, served locally)
+    static_src/tailwind.css   ← Tailwind source
         stock_snapshot.html   ← HTMX metrics cards for market watch (15 s refresh)
   logs/
     trader.log                ← rotating app log (10 MB, 5 backups)
@@ -436,3 +441,18 @@ These cover the risk engine (every veto rule), position sizing, the benchmark ma
 5. Alpaca's paper and live environments use separate API keys — generate a new key pair in the **Live Trading** section of the Alpaca dashboard.
 
 > The app submits market orders only. For live trading, consider adding bracket orders (stop loss + take profit) in `orders/executor.py` before going live.
+
+
+## Rebuilding the CSS
+
+The dashboard ships a compiled Tailwind stylesheet at `dashboard/static/dashboard/css/app.css`,
+so nothing loads from a CDN. After adding Tailwind classes to a template, rebuild it with the
+[standalone Tailwind CLI v3.4.17](https://github.com/tailwindlabs/tailwindcss/releases/tag/v3.4.17)
+(a single binary, no Node needed; on Windows download `tailwindcss-windows-x64.exe`):
+
+```
+tailwindcss -i dashboard/static_src/tailwind.css -o dashboard/static/dashboard/css/app.css --minify
+```
+
+Commit the updated `app.css`. Classes are picked up from the templates and `dashboard/forms.py`
+(see `tailwind.config.js`).

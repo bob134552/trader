@@ -29,7 +29,6 @@
     </thead>
     <tbody class="divide-y divide-zinc-800">
       {% for pos in positions %}
-      {% with pnl_pct=pos.unrealized_pnl|floatformat:2 %}
       <tr class="bg-zinc-950 hover:bg-zinc-900 transition-colors">
         <td class="px-4 py-3 font-medium text-white">{{ pos.symbol }}</td>
         <td class="px-4 py-3 text-right text-zinc-300">{{ pos.qty }}</td>
@@ -41,8 +40,8 @@
         </td>
         <td class="px-4 py-3 text-right
             {% if pos.unrealized_pnl >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
-          {% if pos.avg_entry_price %}
-            {% widthratio pos.unrealized_pnl pos.avg_entry_price 100 %}%
+          {% if pos.pnl_pct is not None %}
+            {% if pos.pnl_pct >= 0 %}+{% endif %}{{ pos.pnl_pct|floatformat:2 }}%
           {% else %}—{% endif %}
         </td>
         <td class="px-4 py-3 text-center">
@@ -54,7 +53,6 @@
           </button>
         </td>
       </tr>
-      {% endwith %}
       {% endfor %}
     </tbody>
   </table>

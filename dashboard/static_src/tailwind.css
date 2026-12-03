@@ -1,0 +1,41 @@
+/* Source for dashboard/static/dashboard/css/app.css. See tailwind.config.js for the build command. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { color-scheme: dark; }
+  body { font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid theme('colors.indigo.400'); outline-offset: 2px; }
+}
+
+@layer components {
+  /* Sidebar links */
+  .nav-link {
+    @apply flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white;
+  }
+  .nav-link[aria-current="page"] {
+    @apply bg-zinc-800 font-medium text-white;
+    box-shadow: inset 2px 0 0 theme('colors.indigo.400');
+  }
+  .nav-group {
+    @apply px-2.5 pb-1 pt-4 text-[11px] font-medium uppercase tracking-wider text-zinc-500;
+  }
+
+  /* Status pills in the top bar */
+  .pill {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-zinc-800 px-2.5 py-0.5 text-xs font-medium text-zinc-400;
+  }
+  .pill-dot { @apply h-1.5 w-1.5 rounded-full bg-current; }
+  .pill-paper { @apply border-transparent bg-amber-400/15 font-semibold tracking-wider text-amber-300; }
+  .pill-ok { @apply border-transparent bg-emerald-400/10 text-emerald-400; }
+  .pill-bad { @apply border-transparent bg-red-400/10 text-red-400; }
+  .pill-warn { @apply border-transparent bg-amber-400/10 text-amber-300; }
+
+  /* Buttons */
+  .btn {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-zinc-800;
+  }
+  .btn-primary { @apply border-transparent bg-indigo-500 text-white hover:bg-indigo-400; }
+  .btn-danger { @apply border-red-900 text-red-400 hover:border-red-700 hover:bg-red-950/50; }
+}
