@@ -1,0 +1,27 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'  # 3.14 breaks numba (LightGBM dependency)
+          cache: pip
+
+      # FinBERT (torch/transformers) is optional at runtime and unused by tests:
+      # skip ~2 GB of downloads. Sentiment falls back to VADER.
+      - name: Install dependencies
+        run: |
+          grep -viE '^(torch|transformers)' requirements.txt > requirements-ci.txt
+          pip install -r requirements-ci.txt
+
+      # No DB_ENGINE set, so settings fall back to SQLite.
+      - name: Run tests
+        run: python manage.py test --noinput

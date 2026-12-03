@@ -11,12 +11,14 @@ Usage:
 
 import logging
 
+import pandas as pd
 import pybroker
 from django.core.management.base import BaseCommand
-from pybroker import Strategy, YFinance
+from pybroker import FeeMode, Strategy, YFinance
 from pybroker.config import StrategyConfig as PBConfig
 
 from strategy.agent import LABEL_THRESHOLD, SIGNAL_THRESHOLD
+from strategy.benchmark import buy_and_hold_equity, perf_stats
 from strategy.indicators import FEATURE_COLS, add_indicators
 from strategy.risk import get_active_config
 
@@ -24,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 # Suppress PyBroker's verbose output during backtest.
 pybroker.disable_logging()
+
+# Set once in handle(): _signal_fn runs every bar, too often for a DB query.
+_max_position_pct = 10.0
 
 
 def _train_fn(symbol, train_data, test_data):
@@ -36,13 +41,12 @@ def _train_fn(symbol, train_data, test_data):
     import lightgbm as lgb
     import pandas as pd
 
+    # .to_numpy(): train_data columns are Series with an integer index, so
+    # passing them with a date index would reindex every value to NaN.
     df = pd.DataFrame({
-        'open': train_data.open,
-        'high': train_data.high,
-        'low': train_data.low,
-        'close': train_data.close,
-        'volume': train_data.volume,
-    }, index=train_data.date)
+        col: np.asarray(getattr(train_data, col), dtype=float)
+        for col in ('open', 'high', 'low', 'close', 'volume')
+    }, index=pd.DatetimeIndex(np.asarray(train_data.date)))
 
     df = add_indicators(df)
     future_return = df['close'].shift(-1) / df['close'] - 1
@@ -90,13 +94,11 @@ def _signal_fn(ctx):
     if len(ctx.close) < n:
         return
 
+    # DatetimeIndex is required: add_indicators derives day_of_week from it.
     df = pd.DataFrame({
-        'open': ctx.open[-n:],
-        'high': ctx.high[-n:],
-        'low': ctx.low[-n:],
-        'close': ctx.close[-n:],
-        'volume': ctx.volume[-n:],
-    })
+        col: np.asarray(getattr(ctx, col)[-n:], dtype=float)
+        for col in ('open', 'high', 'low', 'close', 'volume')
+    }, index=pd.DatetimeIndex(np.asarray(ctx.date[-n:])))
     df = add_indicators(df)
 
     latest = df[FEATURE_COLS].iloc[-1]
@@ -113,12 +115,7 @@ def _signal_fn(ctx):
     if p_long >= SIGNAL_THRESHOLD and not ctx.long_pos():
         price = float(ctx.close[-1])
         if price > 0:
-            config = get_active_config()
-            max_value = (
-                float(ctx.total_equity)
-                * float(config.max_position_pct)
-                / 100
-            )
+            max_value = float(ctx.total_equity) * _max_position_pct / 100
             ctx.buy_shares = max(1, int(max_value / price))
     elif p_short >= SIGNAL_THRESHOLD and ctx.long_pos():
         ctx.sell_shares = ctx.long_pos().shares
@@ -137,13 +134,22 @@ class Command(BaseCommand):
         parser.add_argument('--end', default=None, help='Backtest end date (default: today)')
         parser.add_argument('--windows', type=int, default=5, help='Walk-forward windows')
         parser.add_argument('--cash', type=float, default=100_000.0, help='Starting cash')
+        # Charged as a fee rather than via PyBroker's RandomSlippageModel, which
+        # shrinks share counts and cut trading from 127 orders to 4 in testing.
+        parser.add_argument(
+            '--cost-pct', type=float, default=0.10,
+            help='Commission + slippage per fill, %% of order value (0 disables)',
+        )
 
     def handle(self, *args, **options):
         from datetime import date
 
+        global _max_position_pct
+        config = get_active_config()
+        _max_position_pct = float(config.max_position_pct)
+
         symbols = options['symbols']
         if not symbols:
-            config = get_active_config()
             symbols = config.watchlist
 
         if not symbols:
@@ -162,30 +168,35 @@ class Command(BaseCommand):
 
         lgbm_model = pybroker.model('lgbm', _train_fn)
 
-        pb_config = PBConfig(initial_cash=cash)
+        cost_pct = options['cost_pct']
+        pb_config = PBConfig(
+            initial_cash=cash,
+            fee_mode=FeeMode.ORDER_PERCENT if cost_pct > 0 else None,
+            fee_amount=cost_pct,
+            bars_per_year=252,
+        )
         strategy = Strategy(YFinance(), start_date=start, end_date=end, config=pb_config)
         strategy.add_execution(_signal_fn, symbols, models=[lgbm_model])
 
         result = strategy.walkforward(windows=windows, train_size=0.7)
 
-        self.stdout.write(self.style.SUCCESS('\n=== Backtest Results ==='))
-        self.stdout.write(str(result.metrics_df))
-
-        final_equity = cash
-        if hasattr(result, 'portfolio') and result.portfolio is not None:
-            try:
-                final_equity = float(
-                    result.portfolio['equity'].iloc[-1]
-                )
-            except Exception:
-                pass
-
+        metrics = _metrics_dict(result.metrics_df)
+        equity = result.portfolio['equity'].astype(float)
+        final_equity = float(equity.iloc[-1])
         total_return = (final_equity - cash) / cash * 100
-        self.stdout.write(f'\nTotal return: {total_return:.2f}%')
 
-        # --- Persist BacktestRun record ---
+        comparison = {'strategy': perf_stats(equity)}
+        # PyBroker's trade_count/win_rate disagree with its own order log
+        # (10 trades vs 2,160 orders in testing), so report fills and exposure directly.
+        cash_series = result.portfolio['cash'].astype(float)
+        activity = {
+            'fills': int(len(result.orders)),
+            'avg_invested_pct': float((1 - cash_series / equity).mean() * 100),
+        }
+        comparison.update(self._benchmarks(symbols, equity.index, cash))
+        self._print_comparison(comparison, activity, cost_pct)
+
         self._save_backtest_run(
-            result=result,
             symbols=symbols,
             start=start,
             end=end,
@@ -193,6 +204,10 @@ class Command(BaseCommand):
             cash=cash,
             final_equity=final_equity,
             total_return=total_return,
+            metrics=metrics,
+            activity=activity,
+            comparison=comparison,
+            costs={'cost_pct_per_fill': cost_pct},
         )
 
     # ------------------------------------------------------------------
@@ -200,40 +215,49 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _get_metric(metrics_df, *candidates):
-        """Extract a scalar from metrics_df trying column name candidates."""
-        if metrics_df is None:
-            return None
-        for col in candidates:
-            if col in metrics_df.columns:
-                series = metrics_df[col].dropna()
-                if not series.empty:
-                    return float(series.mean())
-        return None
+    def _benchmarks(symbols, dates, cash) -> dict:
+        """
+        Buy-and-hold over exactly the out-of-sample dates the strategy traded:
+        SPY, and the same symbols equal-weighted. Uses dividend-adjusted closes,
+        so the benchmarks get dividends the strategy does not: a strict bar.
+        """
+        start = dates[0].strftime('%Y-%m-%d')
+        # +1 day: the datasource end date is exclusive in practice.
+        end = (dates[-1] + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+        bars = YFinance().query(sorted(set(symbols) | {'SPY'}), start, end)
+        prices = bars.pivot(index='date', columns='symbol', values='adj_close').astype(float)
+        prices = prices.reindex(dates).ffill()
+        return {
+            'spy_buy_hold': perf_stats(buy_and_hold_equity(prices[['SPY']], cash)),
+            'symbols_buy_hold': perf_stats(
+                buy_and_hold_equity(prices[[s for s in symbols if s in prices]], cash)
+            ),
+        }
+
+    def _print_comparison(self, comparison, activity, cost_pct):
+        self.stdout.write(self.style.SUCCESS('\n=== Out-of-sample results ==='))
+        self.stdout.write(
+            f'Costs: {cost_pct:.2f}% of order value per fill. '
+            f'Fills: {activity["fills"]}, '
+            f'avg invested: {activity["avg_invested_pct"]:.1f}%'
+        )
+        header = f'{"":<18}{"Return %":>10}{"CAGR %":>9}{"Sharpe":>8}{"Max DD %":>10}'
+        self.stdout.write(header)
+        for name, st in comparison.items():
+            self.stdout.write(
+                f'{name:<18}{st["total_return_pct"]:>10.2f}{st["cagr_pct"]:>9.2f}'
+                f'{st["sharpe"]:>8.2f}{st["max_drawdown_pct"]:>10.2f}'
+            )
+        alpha = comparison['strategy']['cagr_pct'] - comparison['spy_buy_hold']['cagr_pct']
+        style = self.style.SUCCESS if alpha > 0 else self.style.WARNING
+        self.stdout.write(style(f'CAGR vs SPY: {alpha:+.2f} pts/yr'))
 
     def _save_backtest_run(
-        self, result, symbols, start, end, windows,
-        cash, final_equity, total_return,
+        self, symbols, start, end, windows, cash, final_equity,
+        total_return, metrics, activity, comparison, costs,
     ):
         from strategy.agent import _get_latest_model_path
         from strategy.models import BacktestRun
-
-        df = getattr(result, 'metrics_df', None)
-        sharpe = self._get_metric(
-            df, 'sharpe', 'sharpe_ratio', 'annualized_sharpe_ratio'
-        )
-        max_dd = self._get_metric(
-            df, 'max_drawdown', 'max_drawdown_pct', 'max_dd'
-        )
-        win_rate = self._get_metric(
-            df, 'win_rate', 'win_rate_pct', 'pct_profitable'
-        )
-        total_trades = 0
-        if df is not None:
-            for col in ('trade_count', 'total_trades', 'num_trades'):
-                if col in df.columns:
-                    total_trades = int(df[col].dropna().sum())
-                    break
 
         model_version = ''
         try:
@@ -243,13 +267,7 @@ class Command(BaseCommand):
         except Exception:
             pass
 
-        metrics_json = {}
-        if df is not None:
-            try:
-                metrics_json = df.to_dict(orient='records')
-            except Exception:
-                pass
-
+        strat = comparison['strategy']
         run = BacktestRun.objects.create(
             symbols=symbols,
             start_date=start,
@@ -258,13 +276,27 @@ class Command(BaseCommand):
             initial_cash=cash,
             final_equity=round(final_equity, 2),
             total_return_pct=round(total_return, 4),
-            sharpe_ratio=round(sharpe, 4) if sharpe is not None else None,
-            max_drawdown_pct=round(max_dd, 4) if max_dd is not None else None,
-            win_rate_pct=round(win_rate, 2) if win_rate is not None else None,
-            total_trades=total_trades,
-            metrics_json=metrics_json,
+            sharpe_ratio=round(strat['sharpe'], 4),
+            max_drawdown_pct=round(strat['max_drawdown_pct'], 4),
+            win_rate_pct=None,
+            total_trades=activity['fills'],
+            metrics_json={
+                'pybroker': metrics, 'activity': activity,
+                'comparison': comparison, 'costs': costs,
+            },
             model_version=model_version,
         )
         self.stdout.write(
             self.style.SUCCESS(f'BacktestRun saved: {run.run_id}')
         )
+
+
+def _metrics_dict(metrics_df) -> dict:
+    """PyBroker's metrics_df is long-form (name, value) rows: make it JSON-safe."""
+    out = {}
+    for name, value in zip(metrics_df['name'], metrics_df['value']):
+        try:
+            out[name] = float(value)
+        except (TypeError, ValueError):
+            out[name] = str(value)  # e.g. max_drawdown_date Timestamp
+    return out

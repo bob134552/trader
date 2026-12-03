@@ -1,6 +1,37 @@
 # Trading App
 
+![tests](https://github.com/bob134552/trader/actions/workflows/tests.yml/badge.svg)
+
 A local AI-driven stock trading app. A LightGBM model generates directional signals from technical indicators, filtered by a news sentiment gate. A deterministic risk engine checks every signal before any order is placed. A Django dashboard lets you monitor positions, review signal history, tweak risk settings, and watch real-time charts. All trading is paper-only by default.
+
+## Backtest results (out-of-sample, after costs)
+
+Walk-forward test of the LightGBM signal alone, 2018–2025, on 10 large caps
+(AAPL MSFT NVDA AMZN GOOGL META JPM XOM JNJ PG), $100k start, 0.10% cost per fill.
+Every day scored was unseen by the model that traded it. The benchmarks are
+buy-and-hold over exactly the same dates, using dividend-adjusted prices.
+
+|  | Return | CAGR | Sharpe | Max drawdown |
+|---|---:|---:|---:|---:|
+| **Strategy** (2,037 fills, 89% invested on average) | 92.0% | 12.9% | 0.65 | -39.2% |
+| SPY buy-and-hold | 125.7% | 16.3% | 0.97 | -24.5% |
+| Same 10 stocks, equal-weight buy-and-hold | 308.7% | 29.8% | 1.27 | -28.2% |
+
+**The model does not beat buy-and-hold:** -3.4 points a year of CAGR against SPY,
+with a deeper drawdown. That is the honest baseline every change to the model now
+has to beat.
+
+Caveats:
+- The 10 stocks were chosen in 2026, so the universe has survivorship bias.
+  That inflates the equal-weight benchmark more than the strategy.
+- The backtest covers the model only. The live sentiment gate, VIX regime,
+  congressional-trade filter and risk engine are not simulated.
+
+Reproduce:
+
+```bash
+python manage.py run_backtest --symbols AAPL MSFT NVDA AMZN GOOGL META JPM XOM JNJ PG --start 2018-01-01 --end 2025-12-31 --windows 5
+```
 
 ---
 
@@ -157,13 +188,13 @@ The command prints the top 5 most predictive features after training.
 
 ## 9. Run a Backtest (Optional but Recommended)
 
-Walk-forward backtest using PyBroker. Trains on the first 70% of each window and tests on the remaining 30%. Results are saved to the DB and visible at `/backtests/`.
+Walk-forward backtest using PyBroker. Trains on the first 70% of each window and tests on the remaining 30%. Each fill is charged `--cost-pct` (default 0.10% of order value) for commission and slippage. The command prints the strategy next to SPY and equal-weight buy-and-hold of the same symbols over the same out-of-sample dates. Results are saved to the DB and visible at `/backtests/`.
 
 ```bash
 python manage.py run_backtest
 
 # Customise the date range and number of windows
-python manage.py run_backtest --symbols AAPL TSLA --start 2021-01-01 --windows 5 --cash 100000
+python manage.py run_backtest --symbols AAPL TSLA --start 2021-01-01 --windows 5 --cash 100000 --cost-pct 0.05
 ```
 
 Review the results before enabling auto-trade.
@@ -214,7 +245,7 @@ Or via admin: **Strategy → Strategy configs → default → Auto trade**.
 | `/positions/` | Positions | Open positions table with unrealised P&L and a one-click Close button. |
 | `/orders/` | Orders | Full order history, filterable by status. Shows model confidence and blocked reason per row. |
 | `/signals/` | Signals | Raw signal log, filterable by direction (LONG/SHORT/HOLD). Shows indicator snapshots. |
-| `/backtests/` | Backtests | History of all `run_backtest` runs with return, Sharpe, drawdown, win rate, and expandable metrics detail. |
+| `/backtests/` | Backtests | History of all `run_backtest` runs with return, Sharpe, drawdown, fills, and expandable metrics detail including the benchmark comparison. |
 | `/query/` | Query Model | Ad-hoc prediction: enter any ticker to get the current direction, confidence, and full indicator snapshot. |
 | `/market/` | Market Watch | Live TradingView chart (with RSI + MACD studies) for any symbol in your watchlist. Metrics cards refresh every 15 s via Alpaca's snapshot API. |
 | `/settings/` | Settings | Risk limits, watchlist, and auto-trade toggle. Includes quick-add preset groups (Tech, Finance, Energy, Healthcare, ETFs, etc.). |
@@ -345,6 +376,16 @@ trading/
   logs/
     trader.log                ← rotating app log (10 MB, 5 backups)
 ```
+
+---
+
+## Tests
+
+```bash
+python manage.py test
+```
+
+These cover the risk engine (every veto rule), position sizing, the benchmark maths, a check that no indicator feature uses future bars, and the backtest's data handling. CI runs them on every push (`.github/workflows/tests.yml`).
 
 ---
 
