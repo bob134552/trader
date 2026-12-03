@@ -297,7 +297,6 @@ def _score_rank(train, test, features, params, embargo, te_dates):
     test = test.assign(score=model.predict(test[features].to_numpy(np.float32)))
     cut = test.groupby('date')['score'].rank(pct=True, ascending=False)
     sig = np.where(cut <= XS_TOP_FRAC, 1, 0)
-    nr = test['next_return'].to_numpy()
     longs = sig == 1
     up = (test['fwd_excess'] > 0).to_numpy()
     fwd = test['fwd_excess'].to_numpy()

@@ -10,7 +10,7 @@ Usage:
 """
 
 import json
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
