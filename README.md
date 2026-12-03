@@ -116,8 +116,7 @@ ALPACA_SECRET_KEY=your-alpaca-secret-key
 | `DEBUG` | `False` | Set `True` on your own machine. Leave it off anywhere else. |
 | `SECRET_KEY` | none | Required when `DEBUG` is off: the app refuses to start without it. With `DEBUG=True` a throwaway dev key is used if it is blank. |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Comma-separated. Add your hostname or LAN IP to reach the dashboard from another device. |
-| `ALPACA_API_KEY` / `ALPACA_SECRET_KEY` | none | Paper keys from step 1. |
-| `ALPACA_PAPER` | `True` | See below. |
+| `ALPACA_API_KEY` / `ALPACA_SECRET_KEY` | none | Paper keys from step 1. Trading is always paper (see below). |
 | `QUIVER_API_KEY` | none | Optional. Congressional-trade data; the job skips itself without it. |
 | `DB_ENGINE` + `DB_*` | SQLite | Set `DB_ENGINE=postgres` and the `DB_*` values to use PostgreSQL. |
 
