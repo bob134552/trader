@@ -27,10 +27,9 @@ def sync_positions_and_snapshot():
         logger.warning('Alpaca credentials not configured; skipping position sync')
         return
 
-    paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
 
     try:
-        client = TradingClient(api_key, secret_key, paper=paper)
+        client = TradingClient(api_key, secret_key, paper=True)  # paper only
 
         account = client.get_account()
         positions = client.get_all_positions()

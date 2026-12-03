@@ -76,8 +76,7 @@ class Command(BaseCommand):
             )
             return
 
-        paper = os.environ.get('ALPACA_PAPER', 'True').lower() == 'true'
-        client = TradingClient(api_key, secret_key, paper=paper)
+        client = TradingClient(api_key, secret_key, paper=True)  # paper only
 
         self.stdout.write('Fetching tradeable US equity assets from Alpaca...')
 
