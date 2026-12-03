@@ -3,24 +3,23 @@
 {% block title %}Signals{% endblock %}
 
 {% block content %}
-<div class="flex items-center justify-between mb-6">
-  <h1 class="text-xl font-semibold">Signal Log</h1>
-  <div class="flex gap-2">
+{% include "dashboard/partials/portfolio_tabs.html" with active="signals" %}
+
+<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap gap-1.5">
+    <a href="?{% if q %}q={{ q|urlencode }}{% endif %}"
+       class="rounded-md border px-2.5 py-1 text-xs transition-colors {% if not direction_filter %}border-indigo-500 bg-indigo-500/15 text-white{% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">All</a>
     {% for value, label in signal_directions %}
-    <a href="?direction={{ value }}"
-       class="text-xs rounded px-3 py-1 border transition-colors
-         {% if direction_filter == value %}bg-indigo-600 border-indigo-500 text-white
-         {% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">
-      {{ label }}
-    </a>
+    <a href="?direction={{ value }}{% if q %}&amp;q={{ q|urlencode }}{% endif %}"
+       class="rounded-md border px-2.5 py-1 text-xs transition-colors {% if direction_filter == value %}border-indigo-500 bg-indigo-500/15 text-white{% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">{{ label }}</a>
     {% endfor %}
-    <a href="?"
-       class="text-xs rounded px-3 py-1 border transition-colors
-         {% if not direction_filter %}bg-indigo-600 border-indigo-500 text-white
-         {% else %}border-zinc-700 text-zinc-400 hover:text-white{% endif %}">
-      All
-    </a>
   </div>
+  <form method="get" class="flex items-center gap-2" role="search">
+    {% if direction_filter %}<input type="hidden" name="direction" value="{{ direction_filter }}">{% endif %}
+    <label for="sym-q" class="sr-only">Symbol</label>
+    <input id="sym-q" type="search" name="q" value="{{ q }}" placeholder="Symbol" class="input w-32 font-mono uppercase">
+    <button type="submit" class="btn">Search</button>
+  </form>
 </div>
 
 {% if signals %}
@@ -85,9 +84,10 @@
     </tbody>
   </table>
 </div>
+{% include "dashboard/partials/pager.html" %}
 {% else %}
 <div class="rounded-lg border border-zinc-800 bg-zinc-900 px-6 py-12 text-center text-zinc-500 text-sm">
-  No signals yet. Run <code class="bg-zinc-800 px-1 rounded">python manage.py train_model</code> then start the server.
+  {% if q or direction_filter %}No signals match.{% else %}No signals yet.{% endif %} Run <code class="bg-zinc-800 px-1 rounded">python manage.py train_model</code> then start the server.
 </div>
 {% endif %}
 {% endblock %}

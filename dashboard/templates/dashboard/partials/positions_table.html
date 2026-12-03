@@ -1,54 +1,63 @@
-{% if positions %}
-<div class="mb-4 flex flex-wrap items-center gap-3">
-  <div class="inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium
-    {% if total_pnl >= 0 %}border-green-800 bg-green-950 text-green-400{% else %}border-red-800 bg-red-950 text-red-400{% endif %}">
-    <span class="text-zinc-400 font-normal">Total Unrealized P&amp;L</span>
-    {% if total_pnl >= 0 %}+{% endif %}${{ total_pnl|floatformat:2 }}
-  </div>
+<div class="mb-3 flex flex-wrap items-center gap-2">
+  {% if positions %}
+  <span class="pill font-mono {% if total_pnl >= 0 %}pill-ok{% else %}pill-bad{% endif %}">
+    Unrealised {% if total_pnl >= 0 %}▲ +{% else %}▼ {% endif %}${{ total_pnl|floatformat:"2g" }}
+  </span>
+  <span class="pill font-mono">Market value ${{ market_value|floatformat:"2g" }}</span>
+  {% endif %}
+  <span class="flex-1"></span>
+  <button type="button" class="btn"
+          hx-get="{% url 'dashboard:htmx_positions_table' %}" hx-target="#positions-wrap" hx-swap="innerHTML">
+    Refresh
+  </button>
   {% if has_profitable %}
-  <button class="text-xs text-green-400 hover:text-green-300 border border-green-900 hover:border-green-700 rounded px-3 py-2 transition-colors"
+  <button type="button" class="btn"
           hx-post="{% url 'dashboard:close_all_profitable' %}"
-          hx-confirm="Close all positions currently in profit?"
-          hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
-    Close All Profitable
+          hx-confirm="Close every position that is currently in profit, at market?">
+    Close all profitable
   </button>
   {% endif %}
 </div>
-<div class="overflow-x-auto rounded-lg border border-zinc-800">
+
+{% if positions %}
+<div class="relative overflow-x-auto rounded-lg border border-zinc-800">
   <table class="w-full text-sm">
-    <thead class="bg-zinc-900 text-zinc-400 text-xs uppercase tracking-wide">
+    <thead class="bg-zinc-900 text-xs uppercase tracking-wide text-zinc-400">
       <tr>
-        <th class="px-4 py-3 text-left">Symbol</th>
-        <th class="px-4 py-3 text-right">Qty</th>
-        <th class="px-4 py-3 text-right">Avg Entry</th>
-        <th class="px-4 py-3 text-right">Current Price</th>
-        <th class="px-4 py-3 text-right">Unrealized P&amp;L</th>
-        <th class="px-4 py-3 text-right">P&amp;L %</th>
-        <th class="px-4 py-3 text-center">Action</th>
+        <th class="px-4 py-2.5 text-left font-medium">Symbol</th>
+        <th class="px-4 py-2.5 text-right font-medium">Qty</th>
+        <th class="px-4 py-2.5 text-right font-medium">Avg entry</th>
+        <th class="px-4 py-2.5 text-right font-medium">Last</th>
+        <th class="px-4 py-2.5 text-right font-medium">Market value</th>
+        <th class="px-4 py-2.5 text-right font-medium">Unrealised</th>
+        <th class="px-4 py-2.5 text-right font-medium">Return</th>
+        <th class="px-4 py-2.5 text-left font-medium">Weight</th>
+        <th class="px-4 py-2.5"><span class="sr-only">Actions</span></th>
       </tr>
     </thead>
-    <tbody class="divide-y divide-zinc-800">
+    <tbody class="divide-y divide-zinc-800 font-mono">
       {% for pos in positions %}
-      <tr class="bg-zinc-950 hover:bg-zinc-900 transition-colors">
-        <td class="px-4 py-3 font-medium text-white">{{ pos.symbol }}</td>
-        <td class="px-4 py-3 text-right text-zinc-300">{{ pos.qty }}</td>
-        <td class="px-4 py-3 text-right text-zinc-300">${{ pos.avg_entry_price|floatformat:2 }}</td>
-        <td class="px-4 py-3 text-right text-zinc-300">${{ pos.current_price|floatformat:2 }}</td>
-        <td class="px-4 py-3 text-right font-medium
-            {% if pos.unrealized_pnl >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
-          {% if pos.unrealized_pnl >= 0 %}+{% endif %}${{ pos.unrealized_pnl|floatformat:2 }}
+      <tr class="bg-zinc-950 transition-colors hover:bg-zinc-900">
+        <td class="px-4 py-2.5 font-semibold text-white"><a href="{% url 'dashboard:market' %}?symbol={{ pos.symbol }}" class="hover:text-indigo-300">{{ pos.symbol }}</a></td>
+        <td class="px-4 py-2.5 text-right text-zinc-300">{{ pos.qty|floatformat:"-4" }}</td>
+        <td class="px-4 py-2.5 text-right text-zinc-300">{{ pos.avg_entry_price|floatformat:2 }}</td>
+        <td class="px-4 py-2.5 text-right text-zinc-300">{{ pos.current_price|floatformat:2 }}</td>
+        <td class="px-4 py-2.5 text-right text-zinc-300">{{ pos.market_value|floatformat:2 }}</td>
+        <td class="px-4 py-2.5 text-right {% if pos.unrealized_pnl >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+          {% if pos.unrealized_pnl >= 0 %}+{% endif %}{{ pos.unrealized_pnl|floatformat:2 }}
         </td>
-        <td class="px-4 py-3 text-right
-            {% if pos.unrealized_pnl >= 0 %}text-green-400{% else %}text-red-400{% endif %}">
-          {% if pos.pnl_pct is not None %}
-            {% if pos.pnl_pct >= 0 %}+{% endif %}{{ pos.pnl_pct|floatformat:2 }}%
+        <td class="px-4 py-2.5 text-right {% if pos.unrealized_pnl >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+          {% if pos.pnl_pct is not None %}{% if pos.pnl_pct >= 0 %}+{% endif %}{{ pos.pnl_pct|floatformat:2 }}%{% else %}—{% endif %}
+        </td>
+        <td class="px-4 py-2.5 text-zinc-300">
+          {% if pos.weight_pct is not None %}
+          <span class="mr-1.5 inline-block h-1.5 w-14 overflow-hidden rounded bg-zinc-800 align-middle" aria-hidden="true"><span class="block h-full rounded bg-[#338ced]" style="width: {{ pos.weight_bar|floatformat:1 }}%"></span></span>{{ pos.weight_pct|floatformat:1 }}%
           {% else %}—{% endif %}
         </td>
-        <td class="px-4 py-3 text-center">
-          <button class="text-xs text-red-400 hover:text-red-300 border border-red-900 hover:border-red-700 rounded px-3 py-1 transition-colors"
+        <td class="px-4 py-2.5 text-right font-sans">
+          <button type="button" class="btn btn-danger py-1"
                   hx-post="{% url 'dashboard:close_position' pos.symbol %}"
-                  hx-confirm="Close {{ pos.symbol }} position?"
-                  hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+                  hx-confirm="Close all {{ pos.qty|floatformat:'-4' }} {{ pos.symbol }} at market?">
             Close
           </button>
         </td>
@@ -57,8 +66,9 @@
     </tbody>
   </table>
 </div>
+<p class="mt-2 text-xs text-zinc-500">Return is unrealised P&amp;L as a share of cost basis. Weight is market value as a share of equity; the bar fills at your {{ max_position_pct|floatformat:"-1" }}% per-position cap.</p>
 {% else %}
-<div class="rounded-lg border border-zinc-800 bg-zinc-900 px-6 py-12 text-center text-zinc-500 text-sm">
+<div class="rounded-lg border border-zinc-800 bg-zinc-900 px-6 py-12 text-center text-sm text-zinc-500">
   No open positions.
 </div>
 {% endif %}

@@ -1,0 +1,10 @@
+{# Pagination for a Paginator page. Keeps the other query params. #}
+{% if page.paginator.num_pages > 1 %}
+<nav class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400" aria-label="Pages">
+  <span>{{ page.start_index }}–{{ page.end_index }} of {{ page.paginator.count }}</span>
+  <div class="flex gap-2">
+    {% if page.has_previous %}<a class="btn" href="?{% for k, v in request.GET.items %}{% if k != 'page' %}{{ k }}={{ v|urlencode }}&amp;{% endif %}{% endfor %}page={{ page.previous_page_number }}">Newer</a>{% endif %}
+    {% if page.has_next %}<a class="btn" href="?{% for k, v in request.GET.items %}{% if k != 'page' %}{{ k }}={{ v|urlencode }}&amp;{% endif %}{% endfor %}page={{ page.next_page_number }}">Older</a>{% endif %}
+  </div>
+</nav>
+{% endif %}

@@ -8,6 +8,8 @@ module.exports = {
     './templates/**/*.html',
     './dashboard/forms.py',
   ],
+  // Built from template variables (e.g. ic-{{ item.level }}), so not found by the scanner.
+  safelist: ['ic-ok', 'ic-warn', 'ic-bad'],
   theme: {
     extend: {
       fontFamily: {

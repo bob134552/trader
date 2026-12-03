@@ -9,6 +9,7 @@ urlpatterns = [
     path('positions/', views.positions, name='positions'),
     path('orders/', views.orders, name='orders'),
     path('signals/', views.signals, name='signals'),
+    path('news/', views.news, name='news'),
     path('backtests/', views.backtests, name='backtests'),
     path('settings/', views.settings_view, name='settings'),
     path('trading/toggle/', views.toggle_trading, name='toggle_trading'),

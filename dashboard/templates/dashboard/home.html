@@ -1,239 +1,173 @@
 {% extends "dashboard/base.html" %}
 {% load static %}
 
-{% block title %}Home{% endblock %}
+{% block title %}Overview{% endblock %}
 
 {% block extra_head %}
 <script src="{% static 'dashboard/vendor/lightweight-charts-4.2.3.js' %}"></script>
 {% endblock %}
 
 {% block content %}
-<div class="flex items-center justify-between mb-6">
-  <h1 class="text-xl font-semibold">Portfolio Overview</h1>
+<div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-xl font-semibold">Overview</h1>
   {% if current_regime %}
-  <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold
-    {% if current_regime == 'low' %}bg-green-900 text-green-300
-    {% elif current_regime == 'normal' %}bg-blue-900 text-blue-300
-    {% elif current_regime == 'high' %}bg-yellow-900 text-yellow-300
-    {% else %}bg-red-900 text-red-300{% endif %}">
-    <span class="h-1.5 w-1.5 rounded-full
-      {% if current_regime == 'low' %}bg-green-400
-      {% elif current_regime == 'normal' %}bg-blue-400
-      {% elif current_regime == 'high' %}bg-yellow-400
-      {% else %}bg-red-400{% endif %}"></span>
-    VIX {{ vix_close|floatformat:1 }} &mdash; {{ current_regime|upper }} regime
+  <span class="pill {% if current_regime == 'low' or current_regime == 'normal' %}pill-ok{% elif current_regime == 'high' %}pill-warn{% else %}pill-bad{% endif %}"
+        title="Market volatility regime from today's VIX close.">
+    <span class="pill-dot"></span>VIX {{ vix_close|floatformat:1 }} · {{ current_regime }} volatility
   </span>
   {% endif %}
 </div>
 
-<!-- Stats cards: rendered with the page, then refreshed every 180 s via HTMX -->
-<div hx-get="{% url 'dashboard:htmx_portfolio_stats' %}"
-     hx-trigger="every 180s"
-     hx-target="#portfolio-stats"
-     hx-swap="outerHTML">
-  {% include "dashboard/partials/portfolio_stats.html" %}
+<!-- KPI strip, refreshed every 180 s -->
+<div hx-get="{% url 'dashboard:htmx_portfolio_stats' %}" hx-trigger="every 180s"
+     hx-target="#portfolio-stats" hx-swap="outerHTML">
+  {% include "dashboard/partials/kpi_strip.html" %}
 </div>
 
-<!-- Equity chart — reloads when stats refresh -->
-<div class="mt-8 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-  <h2 class="text-sm font-medium text-zinc-400 mb-4">Equity Curve</h2>
-  <div id="equity-chart-wrap"
-       hx-get="{% url 'dashboard:htmx_equity_chart' %}"
-       hx-trigger="every 180s"
-       hx-swap="innerHTML">
-    {% include "dashboard/partials/equity_chart.html" %}
-  </div>
-</div>
-
-<!-- P&L by Symbol + Model Info row -->
-<div class="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
-
-  <!-- P&L by symbol chart (takes 2/3 width on large screens) -->
-  <div class="lg:col-span-2 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-    <h2 class="text-sm font-medium text-zinc-400 mb-4">Realised P&amp;L by Symbol</h2>
-    {% if pnl_by_symbol_json != '[]' %}
-    <div id="pnl-chart" style="height:220px;"></div>
-    <script>
-    (function() {
-      const data = {{ pnl_by_symbol_json|safe }};
-      if (!data.length) return;
-      const container = document.getElementById('pnl-chart');
-      const chart = LightweightCharts.createChart(container, {
-        layout: { background: { color: '#18181b' }, textColor: '#a1a1aa' },
-        grid: { vertLines: { color: '#27272a' }, horzLines: { color: '#27272a' } },
-        rightPriceScale: { borderColor: '#3f3f46' },
-        timeScale: { visible: false },
-      });
-      const series = chart.addHistogramSeries({
-        color: '#6366f1',
-        priceFormat: { type: 'price', precision: 2 },
-      });
-      series.setData(data.map((d, i) => ({
-        time: i + 1,
-        value: d.pnl,
-        color: d.pnl >= 0 ? '#34d399' : '#f87171',
-        // symbol label rendered as overlay below
-      })));
-      chart.timeScale().fitContent();
-    })();
-    </script>
-    <div class="overflow-y-auto max-h-40">
-      <table class="mt-3 w-full text-xs text-zinc-400">
-        <thead><tr class="border-b border-zinc-800">
-          <th class="text-left pb-1">Symbol</th>
-          <th class="text-right pb-1">P&amp;L ($)</th>
-        </tr></thead>
-        <tbody>
-        {% with pnl_data=pnl_by_symbol_json %}
-        {% comment %}rendered via script tag to avoid server-side JSON parse{% endcomment %}
-        {% endwith %}
-        </tbody>
-      </table>
+<div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+  <!-- Equity vs SPY -->
+  <section class="card lg:col-span-2" aria-labelledby="eq-title">
+    <h2 id="eq-title" class="card-title mb-3">Equity vs SPY, indexed to 100</h2>
+    <div id="equity-chart-wrap" hx-get="{% url 'dashboard:htmx_equity_chart' %}" hx-trigger="every 180s" hx-swap="innerHTML">
+      {% include "dashboard/partials/equity_chart.html" %}
     </div>
-    <script>
-    (function() {
-      const data = {{ pnl_by_symbol_json|safe }};
-      const tbody = document.querySelector('#pnl-chart').closest('.bg-zinc-900').querySelector('tbody');
-      data.forEach(d => {
-        const tr = document.createElement('tr');
-        tr.className = 'border-b border-zinc-800/50';
-        tr.innerHTML = `<td class="py-1">${d.symbol}</td>
-          <td class="text-right py-1 ${d.pnl >= 0 ? 'text-green-400' : 'text-red-400'}">
-            ${d.pnl >= 0 ? '+' : ''}${d.pnl.toFixed(2)}
-          </td>`;
-        tbody.appendChild(tr);
-      });
-    })();
-    </script>
-    {% else %}
-    <p class="text-sm text-zinc-600">No closed trades with P&amp;L data yet.</p>
-    {% endif %}
-  </div>
+  </section>
 
-  <!-- Model info card -->
-  <div class="bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-    <h2 class="text-sm font-medium text-zinc-400 mb-4">Active Model</h2>
-    {% if model_info %}
-    <dl class="space-y-2 text-sm">
-      <div>
-        <dt class="text-xs text-zinc-500">File</dt>
-        <dd class="text-zinc-200 font-mono text-xs break-all">{{ model_info.filename }}</dd>
-      </div>
-      {% if model_info.trained_at %}
-      <div>
-        <dt class="text-xs text-zinc-500">Trained</dt>
-        <dd class="text-zinc-200">{{ model_info.trained_at|slice:":19"|default:"—" }}</dd>
-      </div>
-      {% endif %}
-      {% if model_info.val_loss %}
-      <div>
-        <dt class="text-xs text-zinc-500">Val Loss</dt>
-        <dd class="text-zinc-200 font-mono">{{ model_info.val_loss|floatformat:4 }}</dd>
-      </div>
-      {% endif %}
-      {% if model_info.num_rounds %}
-      <div>
-        <dt class="text-xs text-zinc-500">Rounds</dt>
-        <dd class="text-zinc-200">{{ model_info.num_rounds }}</dd>
-      </div>
-      {% endif %}
-      {% if model_info.num_bars %}
-      <div>
-        <dt class="text-xs text-zinc-500">Training bars</dt>
-        <dd class="text-zinc-200">{{ model_info.num_bars|floatformat:"g" }}</dd>
-      </div>
-      {% endif %}
-    </dl>
-    <a href="{% url 'dashboard:backtests' %}"
-       class="mt-4 inline-block text-xs text-indigo-400 hover:text-indigo-300">
-      View backtest history &rarr;
-    </a>
-    {% else %}
-    <p class="text-sm text-zinc-600">No model trained yet.</p>
-    {% endif %}
-  </div>
-</div>
-
-<!-- Recent News -->
-<div class="mt-8 bg-zinc-900 rounded-lg border border-zinc-800 p-4">
-  <div class="flex items-center justify-between mb-4">
-    <h2 class="text-sm font-medium text-zinc-400">Recent News</h2>
-    <div class="flex items-center gap-2">
-      <form method="get" class="flex gap-2">
-        <input
-          type="text"
-          name="ticker"
-          value="{{ ticker_filter }}"
-          placeholder="Filter ticker"
-          class="bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs rounded px-2 py-1 w-32 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder:text-zinc-500"
-        />
-        <button type="submit"
-          class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-2 py-1 rounded transition-colors">
-          Filter
-        </button>
-        {% if ticker_filter %}
-        <a href="{% url 'dashboard:home' %}" class="text-xs text-zinc-400 hover:text-white px-2 py-1">Clear</a>
-        {% endif %}
-      </form>
-      <span class="text-xs text-zinc-600">{{ articles|length }} article{{ articles|length|pluralize }}</span>
-    </div>
-  </div>
-
-  {% if articles %}
-  <div class="space-y-2 max-h-[36rem] overflow-y-auto pr-1">
-    {% for article in articles %}
-    {% with score=article.sentiment_score %}
-    <div class="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2.5 flex flex-col gap-1.5">
-
-      <div class="flex items-start justify-between gap-4">
-        {% if article.url %}
-        <a href="{{ article.url }}" target="_blank" rel="noopener noreferrer"
-           class="text-sm text-zinc-100 hover:text-indigo-400 leading-snug break-words flex-1 min-w-0">
-          {{ article.headline }}
-        </a>
-        {% else %}
-        <span class="text-sm text-zinc-100 leading-snug break-words flex-1 min-w-0">{{ article.headline }}</span>
-        {% endif %}
-
-        <div class="shrink-0">
-          {% if score >= 0.3 %}
-          <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-emerald-900 text-emerald-300">+{{ score|floatformat:3 }}</span>
-          {% elif score <= -0.3 %}
-          <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-red-900 text-red-300">{{ score|floatformat:3 }}</span>
-          {% else %}
-          <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-zinc-700 text-zinc-400">{% if score >= 0 %}+{% endif %}{{ score|floatformat:3 }}</span>
-          {% endif %}
-        </div>
-      </div>
-
-      {% if article.summary %}
-      <p class="text-xs text-zinc-400 leading-relaxed">{{ article.summary|truncatechars:160 }}</p>
-      {% endif %}
-
-      <div class="flex items-center gap-2 flex-wrap">
-        {% for ticker in article.tickers %}
-        <a href="?ticker={{ ticker }}"
-           class="text-xs font-mono bg-zinc-700 hover:bg-zinc-600 text-zinc-300 px-1.5 py-0.5 rounded transition-colors">
-          {{ ticker }}
-        </a>
+  <div class="flex min-w-0 flex-col gap-4">
+    <!-- Needs attention -->
+    <section class="card" aria-labelledby="attn-title">
+      <h2 id="attn-title" class="card-title mb-2">Needs attention</h2>
+      <ul class="divide-y divide-zinc-800">
+        {% for item in attention %}
+        <li class="flex items-start gap-2.5 py-2.5 first:pt-1 last:pb-0">
+          <span class="ic ic-{{ item.level }} mt-0.5" aria-hidden="true">{% if item.level == 'ok' %}✓{% else %}!{% endif %}</span>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm text-zinc-100">{{ item.title }}</p>
+            <p class="text-xs text-zinc-500">{{ item.detail }}</p>
+          </div>
+          {% if item.url %}<a href="{{ item.url }}" class="shrink-0 text-xs text-indigo-400 hover:text-indigo-300">View</a>{% endif %}
+        </li>
         {% endfor %}
-        <span class="text-xs text-zinc-600 ml-auto">{{ article.published_at|date:"M j H:i" }} UTC</span>
-      </div>
+      </ul>
+    </section>
 
-    </div>
-    {% endwith %}
-    {% endfor %}
+    <!-- Closed trades -->
+    <section class="card" aria-labelledby="trades-title">
+      <h2 id="trades-title" class="card-title mb-3">Closed trades</h2>
+      {% if performance_stats.total_outcomes %}
+      <dl class="grid grid-cols-2 gap-x-4 gap-y-3">
+        <div>
+          <dt class="eyebrow">Win rate</dt>
+          <dd class="font-mono text-lg">{{ performance_stats.win_rate }}%</dd>
+          <dd class="text-xs text-zinc-500">{{ performance_stats.wins }} W / {{ performance_stats.losses }} L</dd>
+        </div>
+        <div>
+          <dt class="eyebrow">Profit factor</dt>
+          <dd class="font-mono text-lg">{% if performance_stats.profit_factor %}{{ performance_stats.profit_factor }}×{% else %}—{% endif %}</dd>
+          <dd class="text-xs text-zinc-500">wins $ ÷ losses $</dd>
+        </div>
+        <div>
+          <dt class="eyebrow">Avg win</dt>
+          <dd class="font-mono text-emerald-400">{% if performance_stats.avg_win %}+${{ performance_stats.avg_win|floatformat:"2g" }}{% else %}—{% endif %}</dd>
+        </div>
+        <div>
+          <dt class="eyebrow">Avg loss</dt>
+          <dd class="font-mono text-red-400">{% if performance_stats.avg_loss %}−${{ performance_stats.avg_loss|floatformat:"2g" }}{% else %}—{% endif %}</dd>
+        </div>
+        <div class="col-span-2 border-t border-zinc-800 pt-2">
+          <dt class="eyebrow">Realised P&amp;L</dt>
+          <dd class="font-mono {% if performance_stats.total_pnl >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+            {% if performance_stats.total_pnl >= 0 %}+{% endif %}${{ performance_stats.total_pnl|floatformat:"2g" }}
+          </dd>
+        </div>
+      </dl>
+      {% else %}
+      <p class="text-sm text-zinc-500">No closed trades yet.</p>
+      {% endif %}
+    </section>
   </div>
-
-  {% else %}
-  <div class="py-12 text-center text-zinc-600 text-sm">
-    {% if ticker_filter %}
-    No articles for <span class="font-mono text-zinc-400">{{ ticker_filter }}</span>.
-    {% else %}
-    No news yet. Run <code class="text-zinc-400">sync_news_sentiment</code> to populate.
-    {% endif %}
-  </div>
-  {% endif %}
 </div>
 
+<div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+  <!-- Realised P&L by symbol -->
+  <section class="card" aria-labelledby="pnl-title">
+    <div class="mb-3 flex items-center justify-between gap-2">
+      <h2 id="pnl-title" class="card-title">Realised P&amp;L by symbol</h2>
+      <span class="text-xs text-zinc-500">closed trades</span>
+    </div>
+    {% if pnl_bars %}
+    <ul class="flex flex-col gap-1.5">
+      {% for row in pnl_bars %}
+      <li class="grid grid-cols-[3.5rem_1fr_6.5rem] items-center gap-2 text-xs" title="{{ row.symbol }}: {{ row.pnl|floatformat:2 }}">
+        <a href="{% url 'dashboard:market' %}?symbol={{ row.symbol }}" class="font-mono font-semibold text-zinc-200 hover:text-white">{{ row.symbol }}</a>
+        <span class="relative h-3.5">
+          <span class="absolute inset-y-0 left-1/2 w-px bg-zinc-700"></span>
+          <span class="absolute top-0.5 h-2.5 {% if row.pnl >= 0 %}left-1/2 rounded-r bg-emerald-500/80{% else %}right-1/2 rounded-l bg-red-500/80{% endif %}"
+                style="width: {{ row.width|floatformat:2 }}%"></span>
+        </span>
+        <span class="text-right font-mono {% if row.pnl >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+          {% if row.pnl >= 0 %}▲ +{% else %}▼ {% endif %}{{ row.pnl|floatformat:"2g" }}
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-sm text-zinc-500">No closed trades with P&amp;L data yet.</p>
+    {% endif %}
+  </section>
+
+  <!-- News -->
+  <section class="card" aria-labelledby="news-title">
+    <div class="mb-2 flex items-center justify-between gap-2">
+      <h2 id="news-title" class="card-title">{% if holding_symbols %}News on your holdings{% else %}Latest news{% endif %}</h2>
+      <a href="{% url 'dashboard:news' %}" class="text-xs text-indigo-400 hover:text-indigo-300">All news</a>
+    </div>
+    {% if news %}
+    <ul class="divide-y divide-zinc-800">
+      {% for article in news %}
+      {% with score=article.sentiment_score %}
+      <li class="grid grid-cols-[3.25rem_1fr] gap-3 py-2.5">
+        <span class="self-start rounded py-0.5 text-center font-mono text-[11px]
+          {% if score >= 0.3 %}bg-emerald-400/10 text-emerald-400{% elif score <= -0.3 %}bg-red-400/10 text-red-400{% else %}bg-zinc-800 text-zinc-400{% endif %}"
+          title="News sentiment, -1 to +1">{% if score >= 0 %}+{% endif %}{{ score|floatformat:2 }}</span>
+        <div class="min-w-0">
+          {% if article.url %}
+          <a href="{{ article.url }}" target="_blank" rel="noopener noreferrer" class="text-sm leading-snug text-zinc-100 hover:text-indigo-300">{{ article.headline }}</a>
+          {% else %}
+          <span class="text-sm leading-snug text-zinc-100">{{ article.headline }}</span>
+          {% endif %}
+          <p class="mt-0.5 text-xs text-zinc-500">
+            <span class="font-mono">{{ article.tickers|slice:":3"|join:" " }}</span> · {{ article.published_at|timesince }} ago
+          </p>
+        </div>
+      </li>
+      {% endwith %}
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-sm text-zinc-500">No news yet. Run <code class="text-zinc-400">sync_news_sentiment</code> to fetch it.</p>
+    {% endif %}
+  </section>
+</div>
+
+<!-- Active model -->
+<section class="card mt-4" aria-labelledby="model-title">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h2 id="model-title" class="card-title">Active model</h2>
+      {% if model_info %}
+      <p class="mt-1 font-mono text-xs text-zinc-400">{{ model_info.filename }}{% if model_info.trained_at %} · trained {{ model_info.trained_at|slice:":10" }}{% endif %}{% if model_info.num_bars %} · {{ model_info.num_bars|floatformat:"0g" }} bars{% endif %}</p>
+      {% else %}
+      <p class="mt-1 text-sm text-zinc-500">No model trained yet.</p>
+      {% endif %}
+    </div>
+    {% if model_health.status == 'pass' %}
+    <span class="pill pill-ok"><span class="pill-dot"></span>Passes evaluation · {{ model_health.report_date }}</span>
+    {% elif model_health.status == 'fail' %}
+    <span class="pill pill-bad whitespace-normal" title="From the latest evaluate_model report."><span class="pill-dot"></span>No proven edge · AUC {{ model_health.auc|floatformat:2 }} · {{ model_health.beat_ew_folds }}/{{ model_health.n_folds }} folds beat equal-weight</span>
+    {% else %}
+    <span class="pill pill-warn"><span class="pill-dot"></span>Not evaluated · run evaluate_model</span>
+    {% endif %}
+  </div>
+</section>
 {% endblock %}
